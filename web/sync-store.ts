@@ -10,7 +10,7 @@ import type {Ref} from "vue";
 
 import type {RemoteSubscription} from "@notnotype/nb-plugin-sdk";
 
-import type {ProjectSyncState, SyncMode, SyncPlan} from "../shared/sync-types";
+import type {ConflictResolutionChoice, ProjectSyncState, SyncMode, SyncPlan} from "../shared/sync-types";
 
 type CallOutcome<T> =
     | {readonly ok: true; readonly value: T}
@@ -23,6 +23,10 @@ export interface ProjectSyncRemoteClient {
         readonly mode?: SyncMode;
         readonly forceDelete?: boolean;
         readonly trigger?: "manual";
+    }): Promise<CallOutcome<ProjectSyncState>>;
+    resolveConflict(input: {
+        readonly path: string;
+        readonly choice: ConflictResolutionChoice;
     }): Promise<CallOutcome<ProjectSyncState>>;
     cancelSync(input: Record<string, never>): Promise<CallOutcome<{readonly cancelled: boolean}>>;
     resetBaseline(input: Record<string, never>): Promise<CallOutcome<ProjectSyncState>>;
@@ -48,6 +52,7 @@ export interface SyncBrowserStore {
     readonly notice: Ref<string | null>;
     connect(): Promise<void>;
     syncNow(mode?: SyncMode, forceDelete?: boolean): Promise<boolean>;
+    resolveConflict(path: string, choice: ConflictResolutionChoice): Promise<boolean>;
     previewChanges(mode?: SyncMode): Promise<void>;
     cancelSync(): Promise<void>;
     resetBaseline(): Promise<void>;
@@ -138,6 +143,19 @@ export function createSyncBrowserStore(remote: ProjectSyncRemoteClient): SyncBro
         return false;
     }
 
+    async function resolveConflict(path: string, choice: ConflictResolutionChoice): Promise<boolean> {
+        problem.value = null;
+        notice.value = null;
+        const result = await remote.resolveConflict({path, choice});
+        if (result.ok) {
+            state.value = result.value;
+            preview.value = null;
+            return true;
+        }
+        problem.value = formatRemoteError(result);
+        return false;
+    }
+
     async function previewChanges(mode: SyncMode = "bidirectional"): Promise<void> {
         previewLoading.value = true;
         problem.value = null;
@@ -192,6 +210,7 @@ export function createSyncBrowserStore(remote: ProjectSyncRemoteClient): SyncBro
         notice,
         connect,
         syncNow,
+        resolveConflict,
         previewChanges,
         cancelSync,
         resetBaseline,

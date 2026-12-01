@@ -20,6 +20,7 @@ export interface LocalWorkspaceIO {
     readonly rootPath: string;
     readProjectDisplayName(): Promise<string>;
     scanFiles(ignore: IgnoreOptions, signal?: AbortSignal): Promise<Map<string, LocalFileEntry>>;
+    fileExists(relativePath: string): Promise<boolean>;
     readFileBytes(relativePath: string): Promise<Uint8Array>;
     writeFileBytes(relativePath: string, bytes: Uint8Array, signal?: AbortSignal): Promise<LocalFileEntry>;
     deleteFile(relativePath: string, signal?: AbortSignal): Promise<void>;
@@ -124,6 +125,16 @@ export function createLocalWorkspaceIO(rootPath: string, workspaceFiles?: Worksp
         return result;
     }
 
+    async function fileExists(relativePath: string): Promise<boolean> {
+        try {
+            const full = resolveSafeProjectPath(resolvedRoot, relativePath);
+            const info = await stat(full);
+            return info.isFile();
+        } catch {
+            return false;
+        }
+    }
+
     async function readFileBytes(relativePath: string): Promise<Uint8Array> {
         const full = resolveSafeProjectPath(resolvedRoot, relativePath);
         return new Uint8Array(await readFile(full));
@@ -183,6 +194,7 @@ export function createLocalWorkspaceIO(rootPath: string, workspaceFiles?: Worksp
         rootPath: resolvedRoot,
         readProjectDisplayName,
         scanFiles,
+        fileExists,
         readFileBytes,
         writeFileBytes,
         deleteFile,

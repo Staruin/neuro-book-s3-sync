@@ -40,6 +40,14 @@ const ALWAYS_IGNORED_SUFFIXES = [
     "~",
 ];
 
+/** 本插件生成的冲突副本文件名模式（例如 `01.conflict-20261201-183045.md`），绝不上传到云端。 */
+const CONFLICT_COPY_PATTERN = /\.conflict-\d{8}-\d{6}(?:\.[^/]+)?$/u;
+
+export function isConflictCopyPath(rawPath: string): boolean {
+    const rel = normalizeRelativePath(rawPath);
+    return CONFLICT_COPY_PATTERN.test(rel);
+}
+
 /** `.nbook/` 下允许随作品同步的白名单元数据文件。 */
 const SYNCABLE_NBOOK_FILES = new Set([
     ".nbook/project.json",
@@ -121,6 +129,8 @@ export function shouldIgnorePath(
         }
         // 办公软件临时锁文件（如 ~$chapter.md）
         if (base.startsWith("~$")) return true;
+        // 本插件生成的本地冲突副本，不上传到云端污染其他设备
+        if (CONFLICT_COPY_PATTERN.test(base)) return true;
     }
 
     // `.nbook` 目录精细控制：绝不同步 locks/ 与 storage.sqlite*，仅按配置放行白名单元数据

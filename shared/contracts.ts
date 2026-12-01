@@ -17,7 +17,7 @@ import {pluginText} from "@notnotype/nb-plugin-sdk/text";
 
 export const plugin = definePlugin({
     id: "neko.s3-sync",
-    version: "0.1.1",
+    version: "0.1.2",
     locations: ["server", "project", "browser"],
 });
 
@@ -295,6 +295,16 @@ export const SyncLogEntrySchema = Type.Object({
     message: Type.String(),
 }, {additionalProperties: false});
 
+export const ConflictItemSchema = Type.Object({
+    path: Type.String(),
+    copyPath: Type.String(),
+}, {additionalProperties: false});
+
+export const ConflictResolutionChoiceSchema = Type.Union([
+    Type.Literal("use-local"),
+    Type.Literal("use-remote"),
+]);
+
 export const ProjectSyncStateSchema = Type.Object({
     status: SyncStatusKindSchema,
     configured: Type.Boolean(),
@@ -305,7 +315,7 @@ export const ProjectSyncStateSchema = Type.Object({
     lastSyncAt: Type.Union([Type.Number(), Type.Null()]),
     lastSummary: Type.String(),
     lastError: Type.Union([Type.String(), Type.Null()]),
-    activeConflicts: Type.Array(Type.String()),
+    activeConflicts: Type.Array(ConflictItemSchema),
     deleteProtectionPending: Type.Union([DeleteProtectionBlockSchema, Type.Null()]),
     logs: Type.Array(SyncLogEntrySchema),
 }, {additionalProperties: false});
@@ -373,10 +383,10 @@ export const s3AdminContract = remoteService(plugin, {
     events: {},
 });
 
-/** 项目级合同：控制当前打开作品的同步、预览、取消与状态订阅。 */
+/** 项目级合同：控制当前打开作品的同步、预览、冲突解决、取消与状态订阅。 */
 export const projectSyncContract = remoteService(plugin, {
     name: "project-sync",
-    version: 1,
+    version: 2,
     provider: "project",
     callers: ["browser"],
     methods: {
@@ -399,6 +409,19 @@ export const projectSyncContract = remoteService(plugin, {
                 mode: Type.Optional(SyncModeSchema),
                 forceDelete: Type.Optional(Type.Boolean()),
                 trigger: Type.Optional(SyncTriggerSchema),
+            }, {additionalProperties: false}),
+            output: ProjectSyncStateSchema,
+            effect: "write",
+            errors: {
+                "not-configured": Type.Object({message: Type.String()}, {additionalProperties: false}),
+                "already-syncing": Type.Object({message: Type.String()}, {additionalProperties: false}),
+                "sync-failed": Type.Object({message: Type.String()}, {additionalProperties: false}),
+            },
+        },
+        resolveConflict: {
+            input: Type.Object({
+                path: Type.String(),
+                choice: ConflictResolutionChoiceSchema,
             }, {additionalProperties: false}),
             output: ProjectSyncStateSchema,
             effect: "write",

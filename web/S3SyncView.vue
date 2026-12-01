@@ -168,7 +168,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
                 </Button>
             </div>
 
-            <!-- 冲突副本提示 -->
+            <!-- 冲突副本提示与单文件解决 -->
             <div v-if="current.activeConflicts.length > 0" class="s3-panel__section">
                 <Banner
                     tone="warning"
@@ -177,8 +177,31 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
                     :message="text('panel.conflictsHint')"
                 />
                 <ul class="s3-panel__list">
-                    <li v-for="file in current.activeConflicts" :key="file" class="s3-panel__list-item s3-panel__mono">
-                        {{ file }}
+                    <li v-for="item in current.activeConflicts" :key="item.path" class="s3-panel__conflict-card">
+                        <div class="s3-panel__conflict-path s3-panel__mono">{{ item.path }}</div>
+                        <div class="s3-panel__conflict-copy s3-panel__mono">
+                            {{ text("panel.conflictCopyLabel", {copyPath: item.copyPath}) }}
+                        </div>
+                        <div class="s3-panel__conflict-actions">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                icon-class="i-lucide-upload"
+                                :disabled="current.syncing"
+                                @click="store.resolveConflict(item.path, 'use-local')"
+                            >
+                                {{ text("panel.resolveUseLocal") }}
+                            </Button>
+                            <Button
+                                variant="subtle"
+                                size="sm"
+                                icon-class="i-lucide-download"
+                                :disabled="current.syncing"
+                                @click="store.resolveConflict(item.path, 'use-remote')"
+                            >
+                                {{ text("panel.resolveUseRemote") }}
+                            </Button>
+                        </div>
                     </li>
                 </ul>
             </div>
@@ -445,6 +468,35 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
     border-radius: var(--radius-control);
     background: var(--bg-subtle);
     overflow-wrap: anywhere;
+}
+
+.s3-panel__conflict-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: var(--border-w) solid var(--status-warning-border);
+    border-radius: var(--radius-control);
+    background: var(--bg-panel);
+}
+
+.s3-panel__conflict-path {
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    color: var(--text-main);
+    overflow-wrap: anywhere;
+}
+
+.s3-panel__conflict-copy {
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.s3-panel__conflict-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 
 .s3-panel__diff-item {

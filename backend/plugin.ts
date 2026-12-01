@@ -72,10 +72,20 @@ const ManifestEntrySchema = Type.Object({
     syncedAt: Type.Number(),
 }, {additionalProperties: false});
 
+const PendingConflictSchema = Type.Object({
+    path: Type.String(),
+    copyPath: Type.String(),
+    remoteEtag: Type.String(),
+    remoteSize: Type.Integer({minimum: 0}),
+    remoteLastModifiedMs: Type.Number(),
+    detectedAt: Type.Number(),
+}, {additionalProperties: false});
+
 const SyncManifestSchema = Type.Object({
     remotePrefix: Type.String(),
     updatedAt: Type.Number(),
     files: Type.Record(Type.String(), ManifestEntrySchema),
+    pendingConflicts: Type.Optional(Type.Record(Type.String(), PendingConflictSchema)),
 }, {additionalProperties: false});
 
 const SyncStorageRecordSchema = Type.Object({
@@ -134,7 +144,14 @@ function createStorageManifestStore(handle: RecordHandle<SyncStorageRecord>): Ma
         },
         async save(manifest: SyncManifest | null, logs: ReadonlyArray<SyncLogEntry>) {
             const payload: SyncStorageRecord = {
-                manifest: manifest ? {remotePrefix: manifest.remotePrefix, updatedAt: manifest.updatedAt, files: {...manifest.files}} : null,
+                manifest: manifest
+                    ? {
+                        remotePrefix: manifest.remotePrefix,
+                        updatedAt: manifest.updatedAt,
+                        files: {...manifest.files},
+                        ...(manifest.pendingConflicts ? {pendingConflicts: {...manifest.pendingConflicts}} : {}),
+                    }
+                    : null,
                 logs: [...logs],
             };
             for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -435,6 +452,20 @@ export const backendPlugin = plugin.definition([
                                         forceDelete: forceDelete === true,
                                         trigger: trigger ?? "manual",
                                     });
+                                    return ok(next);
+                                } catch (error) {
+                                    return fail("sync-failed", {message: error instanceof Error ? error.message : String(error)});
+                                }
+                            },
+                            resolveConflict: async ({path, choice}, {ok, fail}) => {
+                                if (!isS3Configured(readS3Config(settings))) {
+                                    return fail("not-configured", {message: "尚未完成 S3 / R2 连接配置"});
+                                }
+                                if (runner.isSyncing()) {
+                                    return fail("already-syncing", {message: "当前作品正在同步中"});
+                                }
+                                try {
+                                    const next = await runner.resolveConflict(path, choice);
                                     return ok(next);
                                 } catch (error) {
                                     return fail("sync-failed", {message: error instanceof Error ? error.message : String(error)});

@@ -22,6 +22,7 @@ import type {
     DeleteProtectionBlock,
     LocalFileEntry,
     ManifestEntry,
+    PendingConflict,
     RemoteFileEntry,
     SyncAction,
     SyncManifest,
@@ -38,6 +39,8 @@ export interface PlanOptions {
     readonly forceDelete?: boolean;
     /** 当前时间戳（毫秒），用于生成冲突副本名。 */
     readonly now: number;
+    /** 当前仍存在于本地磁盘上的冲突副本相对路径集合（用于判定用户是否已删掉副本完成合并）。 */
+    readonly existingConflictCopies?: ReadonlySet<string>;
 }
 
 /** 格式化冲突副本文件名，例如 `chapters/01.md` -> `chapters/01.conflict-20261201-183045.md`。 */
@@ -70,6 +73,14 @@ function isRemoteChanged(remote: RemoteFileEntry, base: ManifestEntry): boolean 
         return remote.etag !== base.remoteEtag || remote.size !== base.remoteSize;
     }
     return remote.size !== base.remoteSize || remote.lastModifiedMs !== base.remoteLastModifiedMs;
+}
+
+/** 判断远端对象是否仍与上次记录的待处理冲突版本一致。 */
+function isRemoteMatchingPending(remote: RemoteFileEntry, pending: PendingConflict): boolean {
+    if (remote.etag !== "" && pending.remoteEtag !== "") {
+        return remote.etag === pending.remoteEtag && remote.size === pending.remoteSize;
+    }
+    return remote.size === pending.remoteSize && remote.lastModifiedMs === pending.remoteLastModifiedMs;
 }
 
 /**
@@ -209,6 +220,27 @@ export function computeSyncPlan(
 
         // === 双向三方比对（bidirectional）===
         if (local && remote) {
+            // 若该文件存在尚未解决的本地冲突记录：
+            // 1. 远端未再更新 + 冲突副本仍存在 -> 跳过，等待用户合并，不重复刷屏生成副本；
+            // 2. 远端未再更新 + 用户已删除冲突副本 -> 视为合并完成，上传本地最终版本并解除冲突；
+            // 3. 远端已再次更新 -> 继续走冲突判定，下载更新后的远端版本。
+            const pending = prevManifest?.pendingConflicts?.[path];
+            if (pending !== undefined && isRemoteMatchingPending(remote, pending)) {
+                const copyStillExists = options.existingConflictCopies?.has(pending.copyPath) === true;
+                if (copyStillExists) {
+                    unchangedCount += 1;
+                } else {
+                    actions.push({
+                        kind: "upload",
+                        path,
+                        reason: "冲突副本已移除，上传本地合并版本",
+                        localSize: local.size,
+                        remoteSize: remote.size,
+                    });
+                }
+                continue;
+            }
+
             if (!base) {
                 // 首次建立基线，且两端都存在同名文件：
                 // 若文件大小不同或无法证明内容一致，为避免误覆盖，按冲突策略处理（大小相同且无历史基线时同样在执行期或此处判断，

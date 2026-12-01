@@ -137,11 +137,42 @@ describe("ProjectSyncRunner end-to-end two-device sync", () => {
             const stateA2 = await runnerA.sync({trigger: "manual"});
             expect(stateA2.status).toBe("conflict");
             expect(stateA2.activeConflicts).toHaveLength(1);
-            const conflictFile = stateA2.activeConflicts[0]!;
-            expect(conflictFile).toMatch(/^正文\/01\.conflict-\d{8}-\d{6}\.md$/u);
-            // 本地版本完好保留，远端版本保存为冲突副本
+            const conflictItem = stateA2.activeConflicts[0]!;
+            expect(conflictItem.path).toBe("正文/01.md");
+            expect(conflictItem.copyPath).toMatch(/^正文\/01\.conflict-\d{8}-\d{6}\.md$/u);
+            // 本地版本完好保留，远端版本保存为冲突副本，且冲突副本绝不上传到云端
             expect(await readFile(join(dirA, "正文", "01.md"), "utf8")).toBe("第一章：设备A修改版\n");
-            expect(await readFile(join(dirA, ...conflictFile.split("/")), "utf8")).toBe("第一章：设备B修改版\n");
+            expect(await readFile(join(dirA, ...conflictItem.copyPath.split("/")), "utf8")).toBe("第一章：设备B修改版\n");
+            expect(s3.objects.has(`neuro-book/测试长篇/${conflictItem.copyPath}`)).toBe(false);
+
+            // 3b. 冲突副本尚在时再次同步：不应生成第二个冲突副本，也不上传冲突副本
+            const stateA3 = await runnerA.sync({trigger: "interval"});
+            expect(stateA3.status).toBe("conflict");
+            expect(stateA3.activeConflicts).toEqual([conflictItem]);
+            expect(s3.objects.has(`neuro-book/测试长篇/${conflictItem.copyPath}`)).toBe(false);
+
+            // 3c. 用户手动合并进本地 01.md 并删除 .conflict 副本 -> 再次同步自动上传合并版并解除冲突
+            await writeFile(join(dirA, "正文", "01.md"), "第一章：A与B合并最终版\n", "utf8");
+            await rm(join(dirA, ...conflictItem.copyPath.split("/")), {force: true});
+            const stateA4 = await runnerA.sync({trigger: "manual"});
+            expect(stateA4.status).toBe("success");
+            expect(stateA4.activeConflicts).toHaveLength(0);
+            const cloudAfterMerge = new TextDecoder().decode((await s3.getObject("neuro-book/测试长篇/正文/01.md")).bytes);
+            expect(cloudAfterMerge).toBe("第一章：A与B合并最终版\n");
+
+            // 3d. 再制造一次冲突并用侧栏一键 resolveConflict("use-remote") 解决，应覆盖本地并自动清理副本
+            await runnerB.sync({trigger: "startup"});
+            await writeFile(join(dirB, "正文", "01.md"), "第一章：设备B新一版\n", "utf8");
+            await runnerB.sync({trigger: "close"});
+            await writeFile(join(dirA, "正文", "01.md"), "第一章：设备A草稿\n", "utf8");
+            const stateA5 = await runnerA.sync({trigger: "manual"});
+            expect(stateA5.status).toBe("conflict");
+            const secondCopy = stateA5.activeConflicts[0]!.copyPath;
+            const stateA6 = await runnerA.resolveConflict("正文/01.md", "use-remote");
+            expect(stateA6.status).toBe("success");
+            expect(stateA6.activeConflicts).toHaveLength(0);
+            expect(await readFile(join(dirA, "正文", "01.md"), "utf8")).toBe("第一章：设备B新一版\n");
+            expect(await createLocalWorkspaceIO(dirA).fileExists(secondCopy)).toBe(false);
 
             // 4. 设备 B 重置基线后，两端内容完全一致时不应生成多余冲突副本
             await runnerB.resetBaseline();

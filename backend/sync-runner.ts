@@ -2,8 +2,11 @@
  * 作品同步执行器（SyncRunner）：
  * - 串联本地扫描（LocalWorkspaceIO）、远端 S3 列表（S3Store）、三方规划器（computeSyncPlan）与 Manifest 持久化；
  * - 首次无基线同步且双端内容字节完全相同时，自动去重合并基线，不产生多余的 `.conflict` 文件；
- * - 有界并发池执行上传/下载/删除，支持取消（AbortSignal）与单项目防重入；
- * - 执行中按条目更新 Manifest，即使中途取消也能保留已完成项的基线。
+ * - 追踪待解决冲突（`pendingConflicts`）：
+ *   1. 冲突副本仍存在且远端未变时跳过重复生成；
+ *   2. 用户删掉 `.conflict-*` 副本后再次同步时自动上传本地合并版并解除冲突；
+ *   3. 支持通过 `resolveConflict(path, "use-local" | "use-remote")` 单文件一键解决并清理副本。
+ * - 有界并发池执行上传/下载/删除，支持取消（AbortSignal）与单项目防重入。
  */
 
 import {parseIgnorePatterns, shouldIgnorePath} from "../shared/ignore";
@@ -11,8 +14,10 @@ import type {IgnoreOptions} from "../shared/ignore";
 import {buildProjectRemotePrefix, stripRemotePrefix} from "../shared/s3-xml";
 import {computeSyncPlan} from "../shared/sync-planner";
 import type {
-    LocalFileEntry,
+    ConflictItem,
+    ConflictResolutionChoice,
     ManifestEntry,
+    PendingConflict,
     ProjectSyncConfig,
     ProjectSyncState,
     RemoteFileEntry,
@@ -45,7 +50,7 @@ export interface SyncRunnerDeps {
 
 const MAX_LOGS = 30;
 
-/** 受控并发执行器，任一任务抛错记录后不遗留未处理拒绝，支持 AbortSignal。 */
+/** 受控并发执行器，支持 AbortSignal。 */
 async function runWithConcurrency<T>(
     items: ReadonlyArray<T>,
     concurrency: number,
@@ -76,13 +81,20 @@ function errorMessageOf(error: unknown): string {
     return String(error);
 }
 
+function conflictItemsOf(pending: Readonly<Record<string, PendingConflict>> | undefined): ConflictItem[] {
+    if (!pending) return [];
+    return Object.values(pending)
+        .map((item): ConflictItem => ({path: item.path, copyPath: item.copyPath}))
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 export class ProjectSyncRunner {
     private readonly deps: SyncRunnerDeps;
     private readonly now: () => number;
 
     private manifest: SyncManifest | null = null;
     private logs: SyncLogEntry[] = [];
-    private activeConflicts: string[] = [];
+    private activeConflicts: ConflictItem[] = [];
     private currentAbort: AbortController | null = null;
     private projectName = "";
     private state: ProjectSyncState;
@@ -113,6 +125,7 @@ export class ProjectSyncRunner {
         const loaded = await this.deps.manifestStore.load();
         this.manifest = loaded.manifest;
         this.logs = [...loaded.logs].slice(0, MAX_LOGS);
+        this.activeConflicts = conflictItemsOf(this.manifest?.pendingConflicts);
         this.initialized = true;
         this.refreshStaticState();
         return this.state;
@@ -198,6 +211,20 @@ export class ProjectSyncRunner {
         return buildProjectRemotePrefix(s3.basePrefix, dirName);
     }
 
+    private async collectExistingConflictCopies(manifest: SyncManifest | null): Promise<Set<string>> {
+        const existing = new Set<string>();
+        const pending = manifest?.pendingConflicts;
+        if (!pending) return existing;
+        await Promise.all(
+            Object.values(pending).map(async (item) => {
+                if (await this.deps.localIO.fileExists(item.copyPath)) {
+                    existing.add(item.copyPath);
+                }
+            }),
+        );
+        return existing;
+    }
+
     private async scanRemoteMap(
         store: S3Store,
         remotePrefix: string,
@@ -231,18 +258,149 @@ export class ProjectSyncRunner {
         const remotePrefix = this.resolveRemotePrefix(s3, project);
         const ignore = this.getIgnoreOptions(project);
         const store = this.deps.createStore(s3);
-        const [localFiles, remoteFiles] = await Promise.all([
+        const effectiveManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+        const [localFiles, remoteFiles, existingConflictCopies] = await Promise.all([
             this.deps.localIO.scanFiles(ignore, signal),
             this.scanRemoteMap(store, remotePrefix, ignore, signal),
+            this.collectExistingConflictCopies(effectiveManifest),
         ]);
-        const effectiveManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
         return computeSyncPlan(localFiles, remoteFiles, effectiveManifest, {
             mode,
             conflictStrategy: project.conflictStrategy,
             deleteProtectionPercent: project.deleteProtectionPercent,
             forceDelete: false,
             now: this.now(),
+            existingConflictCopies,
         });
+    }
+
+    /**
+     * 单文件一键解决冲突：
+     * - `use-local`：将本机当前版本上传覆盖云端，更新基线，并清理本地 `.conflict-*` 副本；
+     * - `use-remote`：从云端拉取版本覆盖本机文件，更新基线，并清理本地 `.conflict-*` 副本。
+     */
+    async resolveConflict(path: string, choice: ConflictResolutionChoice): Promise<ProjectSyncState> {
+        if (!this.initialized) await this.init();
+        if (this.currentAbort !== null) {
+            throw new Error("当前作品正在同步中，请稍候");
+        }
+        const {s3, project} = this.deps.getConfig();
+        if (!isS3Configured(s3)) {
+            this.refreshStaticState();
+            throw new Error("尚未完成 S3 / R2 连接配置");
+        }
+
+        const remotePrefix = this.resolveRemotePrefix(s3, project);
+        const startedAt = this.now();
+        const abort = new AbortController();
+        this.currentAbort = abort;
+
+        this.emitState({
+            ...this.state,
+            status: "syncing",
+            syncing: true,
+            lastError: null,
+        });
+
+        try {
+            const store = this.deps.createStore(s3);
+            const fullKey = `${remotePrefix}${path}`;
+            const prevManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+            const nextFiles: Record<string, ManifestEntry> = {...(prevManifest?.files ?? {})};
+            const nextPending: Record<string, PendingConflict> = {...(prevManifest?.pendingConflicts ?? {})};
+            const pendingRecord = nextPending[path];
+
+            let uploaded = 0;
+            let downloaded = 0;
+
+            if (choice === "use-local") {
+                const bytes = await this.deps.localIO.readFileBytes(path);
+                const sha256 = await sha256Hex(bytes);
+                const put = await store.putObject(fullKey, bytes, undefined, abort.signal);
+                nextFiles[path] = {
+                    localSha256: sha256,
+                    localSize: bytes.byteLength,
+                    localMtimeMs: this.now(),
+                    remoteEtag: put.etag,
+                    remoteSize: put.size,
+                    remoteLastModifiedMs: put.lastModifiedMs,
+                    syncedAt: this.now(),
+                };
+                uploaded = 1;
+            } else {
+                const obj = await store.getObject(fullKey, abort.signal);
+                const written = await this.deps.localIO.writeFileBytes(path, obj.bytes, abort.signal);
+                nextFiles[path] = {
+                    localSha256: written.sha256,
+                    localSize: written.size,
+                    localMtimeMs: written.mtimeMs,
+                    remoteEtag: obj.etag,
+                    remoteSize: obj.bytes.byteLength,
+                    remoteLastModifiedMs: obj.lastModifiedMs,
+                    syncedAt: this.now(),
+                };
+                downloaded = 1;
+            }
+
+            // 自动删除冲突副本
+            if (pendingRecord && (await this.deps.localIO.fileExists(pendingRecord.copyPath))) {
+                await this.deps.localIO.deleteFile(pendingRecord.copyPath, abort.signal).catch(() => {});
+            }
+            delete nextPending[path];
+
+            const finishedAt = this.now();
+            this.manifest = {
+                remotePrefix,
+                updatedAt: finishedAt,
+                files: nextFiles,
+                pendingConflicts: nextPending,
+            };
+            this.activeConflicts = conflictItemsOf(nextPending);
+
+            const summary = choice === "use-local"
+                ? `已解决冲突（保留本地并覆盖云端）：${path}`
+                : `已解决冲突（采用云端并覆盖本地）：${path}`;
+
+            this.pushLog({
+                id: `${String(finishedAt)}-${Math.random().toString(36).slice(2, 8)}`,
+                timestamp: finishedAt,
+                trigger: "manual",
+                mode: choice === "use-local" ? "push" : "pull",
+                status: this.activeConflicts.length > 0 ? "conflict" : "success",
+                durationMs: Math.max(0, finishedAt - startedAt),
+                uploaded,
+                downloaded,
+                deletedLocal: 0,
+                deletedRemote: 0,
+                conflicts: [],
+                message: summary,
+            });
+            await this.deps.manifestStore.save(this.manifest, this.logs);
+
+            this.emitState({
+                ...this.state,
+                status: this.activeConflicts.length > 0 ? "conflict" : "success",
+                syncing: false,
+                lastSyncAt: finishedAt,
+                lastSummary: summary,
+                lastError: null,
+                activeConflicts: [...this.activeConflicts],
+                logs: [...this.logs],
+            });
+            return this.state;
+        } catch (error) {
+            const message = errorMessageOf(error);
+            this.emitState({
+                ...this.state,
+                status: "error",
+                syncing: false,
+                lastSummary: message,
+                lastError: message,
+            });
+            throw error;
+        } finally {
+            this.currentAbort = null;
+        }
     }
 
     async sync(options: {
@@ -291,19 +449,21 @@ export class ProjectSyncRunner {
         const store = this.deps.createStore(s3);
 
         try {
-            const [localFiles, remoteFiles] = await Promise.all([
-                this.deps.localIO.scanFiles(ignore, abort.signal),
-                this.scanRemoteMap(store, remotePrefix, ignore, abort.signal),
-            ]);
-
             // 若切换了远端路径前缀，清空旧前缀基线以免误判删除
             const prevManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+            const [localFiles, remoteFiles, existingConflictCopies] = await Promise.all([
+                this.deps.localIO.scanFiles(ignore, abort.signal),
+                this.scanRemoteMap(store, remotePrefix, ignore, abort.signal),
+                this.collectExistingConflictCopies(prevManifest),
+            ]);
+
             const plan = computeSyncPlan(localFiles, remoteFiles, prevManifest, {
                 mode,
                 conflictStrategy: project.conflictStrategy,
                 deleteProtectionPercent: project.deleteProtectionPercent,
                 forceDelete: options.forceDelete === true,
                 now: this.now(),
+                existingConflictCopies,
             });
 
             if (plan.deleteProtectionBlocked !== null) {
@@ -337,7 +497,7 @@ export class ProjectSyncRunner {
                 return this.state;
             }
 
-            // 以现有基线为基础构建新的 Manifest
+            // 以现有基线与尚未解决的冲突为基础构建新的 Manifest
             const nextFiles: Record<string, ManifestEntry> = {};
             for (const [path, local] of localFiles.entries()) {
                 const remote = remoteFiles.get(path);
@@ -357,11 +517,31 @@ export class ProjectSyncRunner {
                 }
             }
 
+            // 保留依然有效的待处理冲突（仅当原文件仍在且冲突副本尚未被移除）
+            const nextPending: Record<string, PendingConflict> = {};
+            if (prevManifest?.pendingConflicts) {
+                for (const [path, pending] of Object.entries(prevManifest.pendingConflicts)) {
+                    if (localFiles.has(path) && remoteFiles.has(path) && existingConflictCopies.has(pending.copyPath)) {
+                        nextPending[path] = pending;
+                        const prev = prevManifest.files[path];
+                        if (prev) nextFiles[path] = prev;
+                    }
+                }
+            }
+
             let uploaded = 0;
             let downloaded = 0;
             let deletedLocal = 0;
             let deletedRemote = 0;
-            const conflictPaths: string[] = [];
+            const newConflictPaths: string[] = [];
+
+            const cleanupPreviousConflictCopy = async (path: string): Promise<void> => {
+                const oldPending = prevManifest?.pendingConflicts?.[path];
+                delete nextPending[path];
+                if (oldPending && existingConflictCopies.has(oldPending.copyPath)) {
+                    await this.deps.localIO.deleteFile(oldPending.copyPath, abort.signal).catch(() => {});
+                }
+            };
 
             const executeAction = async (action: SyncAction): Promise<void> => {
                 abort.signal.throwIfAborted();
@@ -383,8 +563,9 @@ export class ProjectSyncRunner {
                             remoteLastModifiedMs: put.lastModifiedMs,
                             syncedAt: this.now(),
                         };
+                        await cleanupPreviousConflictCopy(action.path);
                         uploaded += 1;
-                        if (action.kind === "conflict-upload-local") conflictPaths.push(action.path);
+                        if (action.kind === "conflict-upload-local") newConflictPaths.push(action.path);
                         break;
                     }
 
@@ -401,8 +582,9 @@ export class ProjectSyncRunner {
                             remoteLastModifiedMs: obj.lastModifiedMs,
                             syncedAt: this.now(),
                         };
+                        await cleanupPreviousConflictCopy(action.path);
                         downloaded += 1;
-                        if (action.kind === "conflict-download-remote") conflictPaths.push(action.path);
+                        if (action.kind === "conflict-download-remote") newConflictPaths.push(action.path);
                         break;
                     }
 
@@ -424,25 +606,34 @@ export class ProjectSyncRunner {
                                 remoteLastModifiedMs: obj.lastModifiedMs,
                                 syncedAt: this.now(),
                             };
+                            await cleanupPreviousConflictCopy(action.path);
                             return;
                         }
 
-                        // 将远端版本保存为 .conflict-xxx 副本，本地原文件不动，由作者人工合并
+                        // 将远端版本保存为 .conflict-xxx 副本，并在 Manifest 中登记待处理冲突
                         const copyPath = action.conflictCopyPath ?? `${action.path}.conflict`;
                         await this.deps.localIO.writeFileBytes(copyPath, obj.bytes, abort.signal);
-                        // 保留上一次基线（若有），避免下次同步误把远端当未改动
                         const prev = prevManifest?.files[action.path];
                         if (prev) {
                             nextFiles[action.path] = prev;
                         }
+                        nextPending[action.path] = {
+                            path: action.path,
+                            copyPath,
+                            remoteEtag: obj.etag || remote.etag,
+                            remoteSize: obj.bytes.byteLength,
+                            remoteLastModifiedMs: obj.lastModifiedMs,
+                            detectedAt: this.now(),
+                        };
                         downloaded += 1;
-                        conflictPaths.push(copyPath);
+                        newConflictPaths.push(copyPath);
                         break;
                     }
 
                     case "delete-remote": {
                         await store.deleteObject(fullKey, abort.signal);
                         delete nextFiles[action.path];
+                        await cleanupPreviousConflictCopy(action.path);
                         deletedRemote += 1;
                         break;
                     }
@@ -450,6 +641,7 @@ export class ProjectSyncRunner {
                     case "delete-local": {
                         await this.deps.localIO.deleteFile(action.path, abort.signal);
                         delete nextFiles[action.path];
+                        await cleanupPreviousConflictCopy(action.path);
                         deletedLocal += 1;
                         break;
                     }
@@ -459,20 +651,28 @@ export class ProjectSyncRunner {
             try {
                 await runWithConcurrency(plan.actions, project.concurrency, executeAction, abort.signal);
             } finally {
-                // 即使中途失败/取消，也将已完成项的基线持久化，减少下次重复传输
+                // 即使中途失败/取消，也将已完成项的基线与冲突记录持久化
                 const updatedAt = this.now();
-                this.manifest = {remotePrefix, updatedAt, files: nextFiles};
+                this.manifest = {remotePrefix, updatedAt, files: nextFiles, pendingConflicts: nextPending};
+                this.activeConflicts = conflictItemsOf(nextPending);
                 await this.deps.manifestStore.save(this.manifest, this.logs).catch(() => {});
             }
 
             const finishedAt = this.now();
             const durationMs = Math.max(0, finishedAt - startedAt);
+            const pendingCount = this.activeConflicts.length;
             const hasChanges = uploaded + downloaded + deletedLocal + deletedRemote > 0;
-            const summary = hasChanges
-                ? `上传 ${uploaded}，下载 ${downloaded}，删本地 ${deletedLocal}，删云端 ${deletedRemote}${conflictPaths.length > 0 ? `，冲突 ${conflictPaths.length}` : ""}`
-                : "已是最新，无文件变动";
 
-            const logStatus: SyncLogEntry["status"] = conflictPaths.length > 0 ? "conflict" : "success";
+            let summary: string;
+            if (hasChanges) {
+                summary = `上传 ${uploaded}，下载 ${downloaded}，删本地 ${deletedLocal}，删云端 ${deletedRemote}${pendingCount > 0 ? `，待处理冲突 ${pendingCount}` : ""}`;
+            } else if (pendingCount > 0) {
+                summary = `尚有 ${pendingCount} 个冲突待处理（合并后删除副本再同步，或在面板直接选择）`;
+            } else {
+                summary = "已是最新，无文件变动";
+            }
+
+            const logStatus: SyncLogEntry["status"] = pendingCount > 0 || newConflictPaths.length > 0 ? "conflict" : "success";
             this.pushLog({
                 id: `${String(finishedAt)}-${Math.random().toString(36).slice(2, 8)}`,
                 timestamp: finishedAt,
@@ -484,10 +684,9 @@ export class ProjectSyncRunner {
                 downloaded,
                 deletedLocal,
                 deletedRemote,
-                conflicts: conflictPaths,
+                conflicts: newConflictPaths,
                 message: summary,
             });
-            this.activeConflicts = conflictPaths;
             await this.deps.manifestStore.save(this.manifest, this.logs);
 
             this.deps.onDiagnostic?.("info", "neko.s3-sync.completed", summary, {
@@ -498,12 +697,12 @@ export class ProjectSyncRunner {
                 downloaded,
                 deletedLocal,
                 deletedRemote,
-                conflicts: conflictPaths.length,
+                pendingConflicts: pendingCount,
             });
 
             this.emitState({
                 ...this.state,
-                status: conflictPaths.length > 0 ? "conflict" : "success",
+                status: pendingCount > 0 ? "conflict" : "success",
                 syncing: false,
                 lastSyncAt: finishedAt,
                 lastSummary: summary,

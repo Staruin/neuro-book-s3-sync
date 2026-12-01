@@ -1,7 +1,7 @@
 {
     "publisher": "neko",
     "name": "s3-sync",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "private": true,
     "type": "module",
     "l10n": {

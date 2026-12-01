@@ -13,6 +13,7 @@ describe("ignore rules", () => {
         expect(shouldIgnorePath(".nbook/storage.sqlite-shm", opts)).toBe(true);
         expect(shouldIgnorePath(".git/HEAD", opts)).toBe(true);
         expect(shouldIgnorePath("chapters/01.md.tmp", opts)).toBe(true);
+        expect(shouldIgnorePath("chapters/01.conflict-20261201-183045.md", opts)).toBe(true);
         expect(shouldIgnorePath("~$draft.md", opts)).toBe(true);
         expect(shouldIgnorePath(".DS_Store", opts)).toBe(true);
         expect(shouldIgnorePath("folder/Thumbs.db", opts)).toBe(true);

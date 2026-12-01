@@ -186,4 +186,57 @@ describe("3-way sync planner", () => {
         expect(forced.deleteProtectionBlocked).toBeNull();
         expect(forced.remoteDeletes).toBe(4);
     });
+
+    test("skips duplicate conflicts while copy exists and uploads once user deletes conflict copy", () => {
+        const copyPath = "ch1.conflict-20261201-103000.md";
+        const manifest: SyncManifest = {
+            remotePrefix: "book/",
+            updatedAt: 1000,
+            files: {"ch1.md": baseEntry("s0", "e0")},
+            pendingConflicts: {
+                "ch1.md": {
+                    path: "ch1.md",
+                    copyPath,
+                    remoteEtag: "e-remote",
+                    remoteSize: 100,
+                    remoteLastModifiedMs: 3000,
+                    detectedAt: 3500,
+                },
+            },
+        };
+        const locals = new Map([["ch1.md", local("ch1.md", "s-merged", 4000)]]);
+        const remotes = new Map([["ch1.md", remote("ch1.md", "e-remote", 3000)]]);
+
+        // 1. 冲突副本仍存在 -> 跳过，不重复创建新副本
+        const whileWaiting = computeSyncPlan(locals, remotes, manifest, {
+            mode: "bidirectional",
+            conflictStrategy: "keep-both",
+            deleteProtectionPercent: 50,
+            now: NOW,
+            existingConflictCopies: new Set([copyPath]),
+        });
+        expect(whileWaiting.actions).toHaveLength(0);
+        expect(whileWaiting.unchangedCount).toBe(1);
+
+        // 2. 用户已手动合并并删除了冲突副本 -> 自动上传本地合并版本
+        const afterDeletedCopy = computeSyncPlan(locals, remotes, manifest, {
+            mode: "bidirectional",
+            conflictStrategy: "keep-both",
+            deleteProtectionPercent: 50,
+            now: NOW,
+            existingConflictCopies: new Set(),
+        });
+        expect(afterDeletedCopy.actions.map((a) => `${a.kind}:${a.path}`)).toEqual(["upload:ch1.md"]);
+
+        // 3. 若远端又被其他设备改了新版本 -> 仍安全触发新冲突，不盲目覆盖
+        const remoteNewer = new Map([["ch1.md", remote("ch1.md", "e-remote-v2", 5000)]]);
+        const withNewRemote = computeSyncPlan(locals, remoteNewer, manifest, {
+            mode: "bidirectional",
+            conflictStrategy: "keep-both",
+            deleteProtectionPercent: 50,
+            now: NOW,
+            existingConflictCopies: new Set(),
+        });
+        expect(withNewRemote.actions[0]!.kind).toBe("conflict-keep-both");
+    });
 });

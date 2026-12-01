@@ -62,12 +62,26 @@ export interface ManifestEntry {
     readonly syncedAt: number;
 }
 
+/** 待人工解决的冲突记录（仅存在本机 Manifest，记录已落盘的冲突副本与对应的远端版本）。 */
+export interface PendingConflict {
+    readonly path: string;
+    readonly copyPath: string;
+    readonly remoteEtag: string;
+    readonly remoteSize: number;
+    readonly remoteLastModifiedMs: number;
+    readonly detectedAt: number;
+}
+
 /** 本机针对当前作品保存的同步基线快照。 */
 export interface SyncManifest {
     readonly remotePrefix: string;
     readonly updatedAt: number;
     readonly files: Readonly<Record<string, ManifestEntry>>;
+    /** 尚未解决的冲突映射：原始相对路径 -> PendingConflict。 */
+    readonly pendingConflicts?: Readonly<Record<string, PendingConflict>>;
 }
+
+export type ConflictResolutionChoice = "use-local" | "use-remote";
 
 export type SyncActionKind =
     | "upload"
@@ -123,6 +137,11 @@ export interface SyncLogEntry {
     readonly message: string;
 }
 
+export interface ConflictItem {
+    readonly path: string;
+    readonly copyPath: string;
+}
+
 export interface ProjectSyncState {
     readonly status: SyncStatusKind;
     readonly configured: boolean;
@@ -133,7 +152,7 @@ export interface ProjectSyncState {
     readonly lastSyncAt: number | null;
     readonly lastSummary: string;
     readonly lastError: string | null;
-    readonly activeConflicts: string[];
+    readonly activeConflicts: ConflictItem[];
     readonly deleteProtectionPending: DeleteProtectionBlock | null;
     readonly logs: SyncLogEntry[];
 }
