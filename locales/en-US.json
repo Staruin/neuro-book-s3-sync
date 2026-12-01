@@ -1,0 +1,185 @@
+{
+    "manifest": {
+        "displayName": "S3 / R2 Workspace Sync",
+        "description": "Bidirectional sync for NeuroBook projects with Cloudflare R2 or any S3-compatible bucket, supporting open/close/interval triggers, conflict copies, and mass-delete protection."
+    },
+    "settingsPages": {
+        "main": {
+            "title": "S3 / R2 Sync",
+            "description": "Configure Cloudflare R2 or S3-compatible storage credentials, sync triggers, and conflict policies."
+        }
+    },
+    "settings": {
+        "endpoint": {
+            "title": "S3 Endpoint URL",
+            "description": "For Cloudflare R2: https://<AccountID>.r2.cloudflarestorage.com (stored locally in user settings only)."
+        },
+        "bucket": {
+            "title": "Bucket Name",
+            "description": "Target S3 / R2 bucket for storing project files."
+        },
+        "region": {
+            "title": "Region",
+            "description": "Use auto for Cloudflare R2; us-east-1 for most MinIO instances."
+        },
+        "accessKeyId": {
+            "title": "Access Key ID",
+            "description": "Stored strictly in local user settings and never synced to the project or cloud."
+        },
+        "secretAccessKey": {
+            "title": "Secret Access Key",
+            "description": "Stored strictly in local user settings; masked by default."
+        },
+        "forcePathStyle": {
+            "title": "Use Path-Style URLs",
+            "description": "Recommended for Cloudflare R2 custom endpoints and self-hosted MinIO/RustFS."
+        },
+        "basePrefix": {
+            "title": "Remote Base Prefix",
+            "description": "Top-level folder prefix inside the bucket. Defaults to neuro-book."
+        },
+        "enabled": {
+            "title": "Enable Auto-Sync for This Project",
+            "description": "Can be toggled globally or per project under the Project tab."
+        },
+        "remoteProjectDir": {
+            "title": "Remote Project Folder Name (Optional)",
+            "description": "Leave empty to use the local project folder name; customize to map across devices."
+        },
+        "syncOnOpen": {
+            "title": "Sync When Opening Project",
+            "description": "Automatically run a bidirectional incremental sync when a project opens."
+        },
+        "syncOnClose": {
+            "title": "Sync When Leaving or Closing",
+            "description": "Run a fast incremental sync when closing the project window or exiting NeuroBook."
+        },
+        "autoSyncIntervalMinutes": {
+            "title": "Auto-Sync Interval (Minutes)",
+            "description": "Set to 0 to disable scheduled sync. Recommended: 3–10 minutes."
+        },
+        "syncOnSaveDelaySeconds": {
+            "title": "Debounced Sync Delay on File Change (Seconds)",
+            "description": "Wait N seconds of quiet after local edits before syncing. Set to 0 to disable."
+        },
+        "conflictStrategy": {
+            "title": "Conflict Resolution Strategy",
+            "description": "Action when both local and remote changed the same file. Keep Both is recommended."
+        },
+        "deleteProtectionPercent": {
+            "title": "Mass-Delete Protection Threshold (%)",
+            "description": "Abort sync if deleting at least 3 files and exceeding this percentage (or wiping all files). 0 disables."
+        },
+        "syncProjectMeta": {
+            "title": "Sync Project Metadata (.nbook)",
+            "description": "Syncs .nbook/project.json and .nbook/settings.json only; always excludes locks and local SQLite DB."
+        },
+        "ignorePatterns": {
+            "title": "Extra Ignore Patterns (One Per Line)",
+            "description": "Simple glob patterns (e.g. *.bak, drafts/, temp/**). Lines starting with # are comments."
+        },
+        "concurrency": {
+            "title": "Transfer Concurrency",
+            "description": "Maximum parallel uploads/downloads. Defaults to 4."
+        }
+    },
+    "views": {
+        "panel": {
+            "title": "S3 / R2 Sync"
+        }
+    },
+    "statusItems": {
+        "status": {
+            "title": "S3 / R2 Sync Status"
+        }
+    },
+    "commands": {
+        "sync-now": {
+            "title": "S3 Sync: Sync Now"
+        },
+        "push-now": {
+            "title": "S3 Sync: Push Local to Cloud"
+        },
+        "pull-now": {
+            "title": "S3 Sync: Pull Cloud to Local"
+        },
+        "open-panel": {
+            "title": "S3 Sync: Open Sync Panel"
+        }
+    },
+    "page": {
+        "sectionConnection": "Cloudflare R2 / S3 Connection (Local User Layer Only)",
+        "sectionTriggers": "Sync Triggers",
+        "sectionScope": "Project Path & Scope",
+        "sectionSafety": "Conflict & Delete Protection",
+        "r2Hint": "Cloudflare R2 quick tip: set Endpoint to https://<AccountID>.r2.cloudflarestorage.com, Region to auto, and keep Path-Style enabled.",
+        "userLayerOnlyNotice": "Connection credentials are local-only and editable under the User tab; they are never saved into project files.",
+        "testConnection": "Test S3 / R2 Connection",
+        "testing": "Testing connection…",
+        "testSuccess": "Connected ({{latencyMs}} ms). Found {{projectCount}} remote project folders.",
+        "testFailed": "Connection failed: {{reason}}",
+        "toggleSecret": "Show or hide secret key",
+        "saveFailed": "Setting not saved ({{code}}): {{detail}}",
+        "strategyKeepBoth": "Keep both (save .conflict copy, safest)",
+        "strategyNewer": "Keep newer modification time",
+        "strategyLocalWins": "Local always wins",
+        "strategyRemoteWins": "Remote always wins",
+        "placeholderEndpoint": "https://<AccountID>.r2.cloudflarestorage.com",
+        "placeholderBucket": "my-neurobook-bucket",
+        "placeholderRemoteDir": "Leave blank to use current project folder name",
+        "placeholderIgnore": "# Examples:\n*.bak\nassets/raw/**"
+    },
+    "panel": {
+        "loading": "Connecting to project sync service…",
+        "unconfiguredTitle": "S3 / R2 Not Configured",
+        "unconfiguredDesc": "Configure Endpoint, Bucket, and Access Keys in Settings → Plugins → S3 / R2 Sync.",
+        "disabledNotice": "Auto-sync is disabled for this project, but manual sync is still available.",
+        "remotePathLabel": "Remote Prefix",
+        "lastSyncLabel": "Last Sync",
+        "neverSynced": "Never",
+        "syncNow": "Sync Now",
+        "syncing": "Syncing…",
+        "cancel": "Cancel",
+        "preview": "Preview Diff",
+        "push": "Push Only",
+        "pull": "Pull Only",
+        "resetBaseline": "Reset Local Baseline",
+        "resetDone": "Local baseline cleared. Next sync will compare freshly.",
+        "deleteBlockTitle": "Mass-Delete Protection Triggered",
+        "deleteBlockDesc": "Planned to delete {{deleteCount}} / {{baselineCount}} {{side}} files ({{deletePercent}}%, limit {{thresholdPercent}}%). Sync aborted.",
+        "sideLocal": "local",
+        "sideRemote": "remote",
+        "forceContinue": "Confirm & Force Sync",
+        "conflictsTitle": "Conflict Copies ({{count}})",
+        "conflictsHint": "Remote versions were saved as .conflict files. Review and merge them in Explorer.",
+        "previewTitle": "Planned Changes",
+        "previewEmpty": "Local and remote are already in sync.",
+        "previewSummary": "Upload {{uploads}} · Download {{downloads}} · Del Local {{localDeletes}} · Del Remote {{remoteDeletes}} · Conflicts {{conflicts}}",
+        "logsTitle": "Recent Sync History",
+        "logsEmpty": "No sync runs yet.",
+        "reconnect": "Reconnect",
+        "statusIdle": "Idle",
+        "statusSyncing": "Syncing",
+        "statusSuccess": "Synced",
+        "statusConflict": "Conflicts",
+        "statusWarning": "Blocked",
+        "statusError": "Failed",
+        "statusUnconfigured": "Unconfigured",
+        "triggerStartup": "On Open",
+        "triggerInterval": "Scheduled",
+        "triggerSave": "On Edit",
+        "triggerClose": "On Close",
+        "triggerWindowLeave": "On Leave",
+        "triggerManual": "Manual"
+    },
+    "statusBar": {
+        "unconfigured": "S3 Unconfigured",
+        "syncing": "S3 Syncing…",
+        "conflict": "S3 Conflicts ({{count}})",
+        "warning": "S3 Blocked",
+        "error": "S3 Error",
+        "synced": "S3 Synced",
+        "idle": "S3 Ready",
+        "tooltipClick": "Click to open S3 / R2 Sync panel ({{detail}})"
+    }
+}
