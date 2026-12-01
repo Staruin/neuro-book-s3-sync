@@ -27,7 +27,13 @@
 
 ## 安装方式
 
-### 1. 构建与安装
+### 方式一：从 GitHub Releases 直接下载安装（推荐，另一台设备免装 Bun/Node）
+
+1. 打开本仓库的 [Releases 页面](https://github.com/Staruin/neuro-book-s3-sync/releases)，下载最新版的 `neko-s3-sync-v*.zip` 并解压，得到 `neko-s3-sync` 文件夹。
+2. 在 NeuroBook 桌面版中打开 **「设置 → 插件 → 安装…」**，填入解压后的 `neko-s3-sync` 文件夹完整路径并确认（或命令行执行 `nbook plugin install <解压目录>`）。
+3. **重启 NeuroBook** 后生效。
+
+### 方式二：从源码自行构建安装
 
 ```bash
 bun install
