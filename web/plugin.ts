@@ -24,7 +24,21 @@ import {
     syncNowCommand,
     text,
 } from "../shared/contracts";
+import type {SyncProviderKind} from "../shared/sync-types";
 import {createSyncBrowserStore} from "./sync-store";
+
+function providerShortText(kind: SyncProviderKind | undefined): string {
+    switch (kind) {
+        case "webdav":
+            return "WebDAV";
+        case "github":
+            return "Git";
+        case "local":
+            return "Local";
+        default:
+            return "S3/R2";
+    }
+}
 
 const panel = view(plugin, {
     name: "panel",
@@ -96,27 +110,28 @@ export const browserPlugin = plugin.definition([
                     status: status.implement({
                         text: () => {
                             const current = store.state.value;
-                            if (current === null) return text("statusBar.idle");
+                            const provider = providerShortText(current?.provider);
+                            if (current === null) return text("statusBar.idle", {provider});
                             switch (current.status) {
                                 case "unconfigured":
-                                    return text("statusBar.unconfigured");
+                                    return text("statusBar.unconfigured", {provider});
                                 case "syncing":
-                                    return text("statusBar.syncing");
+                                    return text("statusBar.syncing", {provider});
                                 case "conflict":
-                                    return text("statusBar.conflict", {count: current.activeConflicts.length});
+                                    return text("statusBar.conflict", {provider, count: current.activeConflicts.length});
                                 case "warning":
-                                    return text("statusBar.warning");
+                                    return text("statusBar.warning", {provider});
                                 case "error":
-                                    return text("statusBar.error");
+                                    return text("statusBar.error", {provider});
                                 case "success":
-                                    return text("statusBar.synced");
+                                    return text("statusBar.synced", {provider});
                                 default:
-                                    return text("statusBar.idle");
+                                    return text("statusBar.idle", {provider});
                             }
                         },
                         tooltip: () => {
                             const current = store.state.value;
-                            const detail = current?.lastSummary || current?.remotePrefix || "S3 / R2";
+                            const detail = current?.lastSummary || current?.remotePrefix || providerShortText(current?.provider);
                             return text("statusBar.tooltipClick", {detail});
                         },
                         state: () => {

@@ -1,15 +1,19 @@
 {
     "manifest": {
-        "displayName": "S3 / R2 Workspace Sync",
-        "description": "Bidirectional sync for NeuroBook projects with Cloudflare R2 or any S3-compatible bucket, supporting open/close/interval triggers, conflict copies, and mass-delete protection."
+        "displayName": "Cloud Sync (S3 / WebDAV / Git / Local)",
+        "description": "Bidirectional sync for NeuroBook projects with Cloudflare R2 / S3, WebDAV (Nutstore/NAS/Nextcloud/AList), GitHub / Gitea, or local/mounted folders."
     },
     "settingsPages": {
         "main": {
-            "title": "S3 / R2 Sync",
-            "description": "Configure Cloudflare R2 or S3-compatible storage credentials, sync triggers, and conflict policies."
+            "title": "Cloud Sync",
+            "description": "Choose a sync backend (S3 / R2, WebDAV, GitHub / Gitea, Local folder) and configure triggers and conflict policies."
         }
     },
     "settings": {
+        "provider": {
+            "title": "Sync Provider",
+            "description": "Choose your global default provider under User, or override per project under the Project tab."
+        },
         "endpoint": {
             "title": "S3 Endpoint URL",
             "description": "For Cloudflare R2: https://<AccountID>.r2.cloudflarestorage.com (stored locally in user settings only)."
@@ -35,8 +39,60 @@
             "description": "Recommended for Cloudflare R2 custom endpoints and self-hosted MinIO/RustFS."
         },
         "basePrefix": {
-            "title": "Remote Base Prefix",
+            "title": "S3 Base Prefix",
             "description": "Top-level folder prefix inside the bucket. Defaults to neuro-book."
+        },
+        "webdavUrl": {
+            "title": "WebDAV Server URL",
+            "description": "e.g. https://dav.jianguoyun.com/dav/ or your NAS/Nextcloud/AList WebDAV URL (local user layer only)."
+        },
+        "webdavUsername": {
+            "title": "WebDAV Username",
+            "description": "Account email or username for your WebDAV server."
+        },
+        "webdavPassword": {
+            "title": "WebDAV Password / App Password",
+            "description": "Use an App Password for Nutstore; stored locally in user settings and masked by default."
+        },
+        "webdavAuthType": {
+            "title": "WebDAV Authentication",
+            "description": "Auto tries Basic first and falls back to Digest if challenged with 401 Digest."
+        },
+        "webdavBasePrefix": {
+            "title": "WebDAV Base Folder",
+            "description": "Top-level folder under the WebDAV root. Defaults to neuro-book."
+        },
+        "gitApiBaseUrl": {
+            "title": "Git API Base URL",
+            "description": "Keep https://api.github.com for GitHub, or use https://your-host/api/v1 for self-hosted Gitea / Forgejo."
+        },
+        "gitOwner": {
+            "title": "Repository Owner",
+            "description": "GitHub or Gitea username or organization."
+        },
+        "gitRepo": {
+            "title": "Repository Name",
+            "description": "Use a dedicated private repository for your writing backups."
+        },
+        "gitBranch": {
+            "title": "Target Branch",
+            "description": "Defaults to main."
+        },
+        "gitToken": {
+            "title": "Personal Access Token",
+            "description": "Requires Contents read/write permission. Stored strictly in local user settings."
+        },
+        "gitBasePrefix": {
+            "title": "Repository Base Folder",
+            "description": "Top-level folder inside the repository. Defaults to neuro-book."
+        },
+        "localSyncRoot": {
+            "title": "Local / Mounted Sync Root Folder",
+            "description": "e.g. Z:\\NeuroBookBackup, \\\\NAS\\Books, or your OneDrive/iCloud local folder."
+        },
+        "localBasePrefix": {
+            "title": "Sync Folder Base Prefix",
+            "description": "Subfolder inside the sync root. Defaults to neuro-book."
         },
         "enabled": {
             "title": "Enable Auto-Sync for This Project",
@@ -80,61 +136,83 @@
         },
         "concurrency": {
             "title": "Transfer Concurrency",
-            "description": "Maximum parallel uploads/downloads. Defaults to 4."
+            "description": "Maximum parallel uploads/downloads. Defaults to 4 (Git writes are serialized automatically)."
         }
     },
     "views": {
         "panel": {
-            "title": "S3 / R2 Sync"
+            "title": "Cloud Sync"
         }
     },
     "statusItems": {
         "status": {
-            "title": "S3 / R2 Sync Status"
+            "title": "Cloud Sync Status"
         }
     },
     "commands": {
         "sync-now": {
-            "title": "S3 Sync: Sync Now"
+            "title": "Cloud Sync: Sync Now"
         },
         "push-now": {
-            "title": "S3 Sync: Push Local to Cloud"
+            "title": "Cloud Sync: Push Local to Remote"
         },
         "pull-now": {
-            "title": "S3 Sync: Pull Cloud to Local"
+            "title": "Cloud Sync: Pull Remote to Local"
         },
         "open-panel": {
-            "title": "S3 Sync: Open Sync Panel"
+            "title": "Cloud Sync: Open Sync Panel"
         }
     },
+    "providers": {
+        "s3": "S3 / Cloudflare R2",
+        "webdav": "WebDAV (Nutstore / NAS / AList)",
+        "github": "GitHub / Gitea Repository",
+        "local": "Local / Mounted Folder (SMB / Cloud Drive)",
+        "shortS3": "S3/R2",
+        "shortWebdav": "WebDAV",
+        "shortGithub": "Git",
+        "shortLocal": "Local"
+    },
     "page": {
-        "sectionConnection": "Cloudflare R2 / S3 Connection (Local User Layer Only)",
+        "sectionProvider": "Sync Provider",
+        "sectionConnectionS3": "S3 / Cloudflare R2 Connection (Local User Layer Only)",
+        "sectionConnectionWebdav": "WebDAV Connection (Local User Layer Only)",
+        "sectionConnectionGithub": "GitHub / Gitea Connection (Local User Layer Only)",
+        "sectionConnectionLocal": "Local / Mounted Folder (Local User Layer Only)",
         "sectionTriggers": "Sync Triggers",
         "sectionScope": "Project Path & Scope",
         "sectionSafety": "Conflict & Delete Protection",
-        "r2Hint": "Cloudflare R2 quick tip: set Endpoint to https://<AccountID>.r2.cloudflarestorage.com, Region to auto, and keep Path-Style enabled.",
-        "userLayerOnlyNotice": "Connection credentials are local-only and editable under the User tab; they are never saved into project files.",
-        "testConnection": "Test S3 / R2 Connection",
+        "hintS3": "Cloudflare R2 tip: set Endpoint to https://<AccountID>.r2.cloudflarestorage.com, Region to auto, and keep Path-Style enabled.",
+        "hintWebdav": "Works with Nutstore (use App Password), Synology/fnOS NAS, Nextcloud, and AList. Uses Depth: 1 traversal and automatic MKCOL.",
+        "hintGithub": "No Git CLI needed. Create a private repository on GitHub or Gitea with a Contents read/write PAT token for full commit history.",
+        "hintLocal": "Sync projects safely to a mounted NAS SMB share, external drive, or OneDrive/iCloud folder with 3-way conflict protection.",
+        "userLayerOnlyNotice": "Connection credentials and paths are local-only and editable under the User tab; never saved into project files.",
+        "testConnection": "Test Selected Provider",
         "testing": "Testing connection…",
         "testSuccess": "Connected ({{latencyMs}} ms). Found {{projectCount}} remote project folders.",
         "testFailed": "Connection failed: {{reason}}",
-        "toggleSecret": "Show or hide secret key",
+        "toggleSecret": "Show or hide secret",
         "saveFailed": "Setting not saved ({{code}}): {{detail}}",
+        "authAuto": "Auto (Basic first, fallback to Digest)",
+        "authBasic": "Basic Auth only",
         "strategyKeepBoth": "Keep both (save .conflict copy, safest)",
         "strategyNewer": "Keep newer modification time",
         "strategyLocalWins": "Local always wins",
         "strategyRemoteWins": "Remote always wins",
         "placeholderEndpoint": "https://<AccountID>.r2.cloudflarestorage.com",
         "placeholderBucket": "my-neurobook-bucket",
+        "placeholderWebdavUrl": "https://dav.jianguoyun.com/dav/",
+        "placeholderGitApi": "https://api.github.com",
+        "placeholderLocalRoot": "Z:\\NeuroBookBackup or \\\\NAS\\Books",
         "placeholderRemoteDir": "Leave blank to use current project folder name",
         "placeholderIgnore": "# Examples:\n*.bak\nassets/raw/**"
     },
     "panel": {
         "loading": "Connecting to project sync service…",
-        "unconfiguredTitle": "S3 / R2 Not Configured",
-        "unconfiguredDesc": "Configure Endpoint, Bucket, and Access Keys in Settings → Plugins → S3 / R2 Sync.",
+        "unconfiguredTitle": "{{provider}} Not Configured",
+        "unconfiguredDesc": "Configure connection settings in Settings → Plugins → Cloud Sync.",
         "disabledNotice": "Auto-sync is disabled for this project, but manual sync is still available.",
-        "remotePathLabel": "Remote Prefix",
+        "remotePathLabel": "Remote Path",
         "lastSyncLabel": "Last Sync",
         "neverSynced": "Never",
         "syncNow": "Sync Now",
@@ -152,9 +230,9 @@
         "forceContinue": "Confirm & Force Sync",
         "conflictsTitle": "Pending Conflicts ({{count}})",
         "conflictsHint": "Remote versions are saved as local .conflict copies (never uploaded). Merge manually and delete the copy before syncing again, or pick a side below.",
-        "conflictCopyLabel": "Cloud copy: {{copyPath}}",
+        "conflictCopyLabel": "Remote copy: {{copyPath}}",
         "resolveUseLocal": "Keep Local (Push)",
-        "resolveUseRemote": "Use Cloud (Pull)",
+        "resolveUseRemote": "Use Remote (Pull)",
         "previewTitle": "Planned Changes",
         "previewEmpty": "Local and remote are already in sync.",
         "previewSummary": "Upload {{uploads}} · Download {{downloads}} · Del Local {{localDeletes}} · Del Remote {{remoteDeletes}} · Conflicts {{conflicts}}",
@@ -176,13 +254,13 @@
         "triggerManual": "Manual"
     },
     "statusBar": {
-        "unconfigured": "S3 Unconfigured",
-        "syncing": "S3 Syncing…",
-        "conflict": "S3 Conflicts ({{count}})",
-        "warning": "S3 Blocked",
-        "error": "S3 Error",
-        "synced": "S3 Synced",
-        "idle": "S3 Ready",
-        "tooltipClick": "Click to open S3 / R2 Sync panel ({{detail}})"
+        "unconfigured": "{{provider}} Unconfigured",
+        "syncing": "{{provider}} Syncing…",
+        "conflict": "{{provider}} Conflicts ({{count}})",
+        "warning": "{{provider}} Blocked",
+        "error": "{{provider}} Error",
+        "synced": "{{provider}} Synced",
+        "idle": "{{provider}} Ready",
+        "tooltipClick": "Click to open Cloud Sync panel ({{detail}})"
     }
 }

@@ -10,7 +10,7 @@ import {usePluginText} from "@notnotype/nb-plugin-sdk/text/browser";
 import type {ViewContext} from "@notnotype/nb-plugin-sdk/workbench";
 
 import {plugin} from "../shared/contracts";
-import type {SyncAction, SyncStatusKind, SyncTrigger} from "../shared/sync-types";
+import type {SyncAction, SyncProviderKind, SyncStatusKind, SyncTrigger} from "../shared/sync-types";
 import type {SyncBrowserStore} from "./sync-store";
 
 const props = defineProps<{
@@ -36,6 +36,20 @@ const statusTone = computed<"neutral" | "accent" | "success" | "warning" | "dang
             return "danger";
         default:
             return "neutral";
+    }
+});
+
+const providerShortLabel = computed(() => {
+    const kind: SyncProviderKind = current.value?.provider ?? "s3";
+    switch (kind) {
+        case "webdav":
+            return text("providers.shortWebdav");
+        case "github":
+            return text("providers.shortGithub");
+        case "local":
+            return text("providers.shortLocal");
+        default:
+            return text("providers.shortS3");
     }
 });
 
@@ -111,7 +125,10 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
             <div class="s3-panel__card">
                 <div class="s3-panel__header">
                     <span class="s3-panel__title">{{ current.projectName || "NeuroBook" }}</span>
-                    <Badge :tone="statusTone" variant="soft" size="sm">{{ statusLabel }}</Badge>
+                    <div class="s3-panel__badges">
+                        <Badge tone="neutral" variant="outline" size="sm">{{ providerShortLabel }}</Badge>
+                        <Badge :tone="statusTone" variant="soft" size="sm">{{ statusLabel }}</Badge>
+                    </div>
                 </div>
                 <dl class="s3-panel__meta">
                     <div class="s3-panel__meta-row">
@@ -131,7 +148,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
                 v-if="!current.configured"
                 tone="info"
                 icon-class="i-lucide-cloud"
-                :title="text('panel.unconfiguredTitle')"
+                :title="text('panel.unconfiguredTitle', {provider: providerShortLabel})"
                 :message="text('panel.unconfiguredDesc')"
             />
 
@@ -374,6 +391,13 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+}
+
+.s3-panel__badges {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
 }
 
 .s3-panel__title {

@@ -1,27 +1,28 @@
-# NeuroBook S3 / R2 作品同步插件 (`neko.s3-sync`)
+# NeuroBook 多云作品同步插件 (`neko.s3-sync`)
 
-面向 **NeuroBook v2（`0.18.0+`）** 的按作品双向同步插件，设计参考 Obsidian **Remotely Save**，原生适配 **Cloudflare R2** 以及 MinIO、RustFS、AWS S3 等任意 S3 兼容对象存储。
+面向 **NeuroBook v2（`0.18.0+`）** 的按作品双向多云同步插件，设计参考 Obsidian **Remotely Save**，一套三方同步引擎原生支持 **4 种最常用存储后端**，并允许每部作品单独切换不同后端：
+
+1. **S3 / 兼容对象存储**：Cloudflare R2、MinIO、RustFS、阿里云 OSS、腾讯云 COS、Backblaze B2、AWS S3
+2. **WebDAV**：坚果云、群晖 / 飞牛 / 威联通 NAS、Nextcloud、ownCloud、AList / OpenList、InfiniCLOUD
+3. **GitHub / Gitea 仓库**：免装 Git 命令行，仅凭 Personal Access Token 同步并天然保留完整 Git 历史版本
+4. **本地 / 挂载目录**：NAS SMB 共享盘（`Z:\...` / `\\NAS\...`）、移动硬盘、OneDrive / iCloud 本地同步盘
 
 ---
 
 ## 核心特性
 
-- **零依赖轻量 S3 / R2 客户端**：基于 Bun 原生 Web Crypto（AWS Signature V4）与 `fetch`，原生支持 Cloudflare R2（`region: auto`、`forcePathStyle: true`、中文文件名 RFC 3986 编码），避开 AWS SDK v3 在 R2 上的 CRC32 校验兼容问题。
+- **零第三方运行时依赖**：基于 Bun 原生 `fetch`、`crypto.subtle` 与 `node:crypto`，所有后端协议均打包为轻量单文件。
 - **三方比对同步引擎（3-Way Sync）**：
   - 本机通过 NeuroBook `nbook.storage`（`.nbook/storage.sqlite`）独立保存本机上次同步基线，**不随作品上传**；
-  - 自动区分本地修改、远端更新、单边删除与双端并发冲突；
-  - 首次无基线同步时，若两端文件内容 SHA-256 一致，自动对齐基线而不产生冗余冲突副本。
+  - 切换不同后端时自动按后端标识隔离基线，绝不串用不同协议的 ETag；
+  - 首次无基线同步时，两端内容 SHA-256 一致则自动对齐基线，不产生冗余冲突副本。
 - **多种自动触发方式（按作品可单独覆盖）**：
-  - **打开作品时自动同步**（默认开启）
-  - **定时自动同步**（每 N 分钟，默认 5 分钟，设为 0 关闭）
-  - **离开或关闭时自动同步**（监听窗口离开 + 进程有序关闭 `onStop` 增量兜底，限时 12 秒，安全落在 NeuroBook 20 秒停止上限内）
-  - **文件变动防抖同步**（可选，默认关闭，避免高频写入请求）
-  - **手动触发**：状态栏条目、侧栏控制台（双向同步 / 预览变更 / 仅上传 / 仅下载）、命令面板。
-- **写作数据安全保护**：
-  - **4 种冲突策略**：默认 **保留两份（生成 `*.conflict-YYYYMMDD-HHmmss.ext` 副本）**，并可选按最新时间覆盖 / 本地优先 / 远端优先；
-  - **防误删保护**：单次同步若将删除超过阈值比例（默认 50% 且 ≥ 3 个文件）或清空非空书库，自动中止并提示人工确认；
-  - **严格忽略保护**：强制忽略 `.nbook/locks/**`、`.nbook/storage.sqlite*`、`.git/**`、临时文件（`*.tmp`、`~$*` 等），仅按白名单同步 `.nbook/project.json` 与 `.nbook/settings.json`；
-  - **凭据隔离**：`Access Key ID` 与 `Secret Access Key` 仅允许保存在本机用户层配置中，绝不写入作品目录或上传到云端。
+  - 打开作品时自动同步 / 定时每 N 分钟自动同步 / 离开或关闭时增量兜底同步 / 可选文件变动防抖同步 / 状态栏与侧栏一键手动同步。
+- **写作安全与冲突闭环**：
+  - 4 种冲突策略（默认保留两份 `.conflict-*` 副本，绝不上传云端、绝不重复刷屏）；
+  - 手动合并后删除副本再同步即可自动推送合并结果，也可在侧栏冲突卡片上点击 **「用本地覆盖远端」/「用远端覆盖本地」** 一键解决；
+  - 防误删保护阈值 + 强制忽略 `.nbook/locks/**` 与 `.nbook/storage.sqlite*`；
+  - 所有连接密钥与密码仅允许保存在本机用户层配置中，绝不写入作品目录。
 
 ---
 
@@ -43,58 +44,28 @@ bun run build
 nbook plugin install dist
 ```
 
-也可以在 NeuroBook 桌面版的 **「设置 → 插件 → 安装…」** 中填入本仓库的 `dist` 目录完整路径，然后**重启 NeuroBook** 生效。
-
 ---
 
-## Cloudflare R2 快速配置指南
+## 各后端快速配置参考
 
-1. 在 Cloudflare 控制台进入 **R2 Object Storage**：
-   - 创建一个私有存储桶（例如 `my-neurobook`）；
-   - 点击 **管理 R2 API 令牌（Manage R2 API Tokens）**，创建一枚具备该桶 **对象读与写（Object Read & Write）** 权限的令牌，记下 `Access Key ID` 与 `Secret Access Key`；
-   - 在存储桶设置页复制 **S3 API 端点**（形如 `https://<AccountID>.r2.cloudflarestorage.com`，**不要带末尾的桶名**）。
-2. 打开 NeuroBook **「设置 → 插件 → S3 / R2 同步」**（确保处于 **用户** 标签下）：
-   - **S3 Endpoint 地址**：`https://<AccountID>.r2.cloudflarestorage.com`
-   - **存储桶名称（Bucket）**：填写你的 R2 桶名
-   - **区域（Region）**：保持 `auto`
-   - **Access Key ID / Secret Access Key**：填入 R2 API 令牌
-   - **使用 Path-Style 寻址**：保持开启
-   - **云端基础前缀目录**：默认 `neuro-book`
-3. 点击 **「测试 S3 / R2 连接」**，确认提示连接成功即可。
-4. 在另一台设备安装本插件并填入相同 R2 连接信息后，新建/打开同名作品（或在「本作品」设置里将「云端作品目录名」设为一致），点击同步即可完成多设备协作。
+打开 NeuroBook **「设置 → 插件 → 云端同步」**（在 **用户** 标签下配置连接凭据）：
 
----
+### 1. Cloudflare R2 / S3
+- **Endpoint**：`https://<AccountID>.r2.cloudflarestorage.com`（末尾不要带桶名）
+- **Bucket**：存储桶名称；**Region**：`auto`；**Path-Style**：开启
+- **Access Key ID / Secret Access Key**：具备该桶 Object Read & Write 权限的 R2 API 令牌
 
-## 目录结构与开发规范
+### 2. WebDAV（坚果云 / NAS / Nextcloud / AList）
+- **服务器地址**：例如坚果云 `https://dav.jianguoyun.com/dav/`、群晖 `https://nas:5006/neurobook` 或 AList `/dav` 地址
+- **用户名 / 密码**：坚果云需在网页「账户信息 → 安全选项」生成**应用专用密码**
+- **认证方式**：保持 `自动（Basic 优先，自动兼容 Digest）` 即可
 
-```text
-neuro-book-s3-sync/
-├── plugin.ts                 # 插件静态描述符（声明全部设置项）
-├── shared/
-│   ├── contracts.ts          # 插件身份、设置项、RPC 合同与命令定义
-│   ├── sync-types.ts         # 纯类型定义（快照、Manifest、计划、日志）
-│   ├── ignore.ts             # 忽略规则纯函数引擎
-│   ├── s3-xml.ts             # S3 ListObjectsV2/Error XML 解析与 RFC 3986 编码
-│   └── sync-planner.ts       # 核心三方比对同步规划器（纯函数）
-├── backend/
-│   ├── s3-client.ts          # 零依赖 AWS SigV4 S3/R2 客户端
-│   ├── local-fs.ts           # 本地工作区扫描与混合安全读写（WorkspaceFiles + 原子写）
-│   ├── sync-runner.ts        # 并发执行器、状态机与 Manifest 管理
-│   └── plugin.ts             # server（测试连接）与 project（作品全生命周期同步）入口
-├── web/
-│   ├── sync-store.ts         # 浏览器响应式状态与 RPC 订阅
-│   ├── S3SyncView.vue        # 侧栏同步控制台
-│   ├── S3SettingsPage.vue    # 设置页（脱敏密钥 + 连接测试 + 分层配置）
-│   └── plugin.ts             # 浏览器双入口（工作台视图/状态栏/命令 + 懒加载设置页）
-├── locales/                  # 中英文国际化目录（zh-CN / en-US）
-└── tests/                    # Bun 单元测试与双设备端到端集成测试
-```
+### 3. GitHub / Gitea 仓库
+- **API 根地址**：GitHub 保持 `https://api.github.com`；自建 Gitea / Forgejo 填 `https://你的域名/api/v1`
+- **Owner / Repo / Branch**：填写私有仓库名与分支（默认 `main`）
+- **Personal Access Token**：GitHub Fine-grained PAT 勾选该仓库 `Contents: Read and write`；Gitea 生成具备 `repository` 读写权限的令牌
 
-### 常用开发命令
+### 4. 本地 / 挂载目录
+- **根目录路径**：填写已挂载的 SMB 盘（如 `Z:\NeuroBookBackup` 或 `\\NAS\Books`）或 OneDrive/iCloud 本地同步文件夹路径（不可与作品目录重叠）
 
-```bash
-bun test              # 运行单元测试与双设备模拟同步测试
-bun run typecheck     # TypeScript + Vue 严格类型检查
-bun run build         # 生产构建到 dist/
-bun run dev           # 生成带时间戳的开发版本构建（便于覆盖升级）
-```
+配置完成后点击 **「测试当前后端连接」** 验证通过即可开始使用！

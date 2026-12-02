@@ -14,33 +14,11 @@ import {
     parseS3ErrorXml,
 } from "../shared/s3-xml";
 import type {S3ConnectionConfig} from "../shared/sync-types";
+import type {PutObjectResult, RemoteObjectBody, RemoteObjectItem, RemoteStore} from "./remote-store";
 
-export interface RemoteObjectItem {
-    readonly key: string;
-    readonly size: number;
-    readonly lastModifiedMs: number;
-    readonly etag: string;
-}
-
-export interface RemoteObjectBody {
-    readonly bytes: Uint8Array;
-    readonly etag: string;
-    readonly lastModifiedMs: number;
-}
-
-export interface PutObjectResult {
-    readonly etag: string;
-    readonly lastModifiedMs: number;
-    readonly size: number;
-}
-
-export interface S3Store {
-    testConnection(basePrefix: string, signal?: AbortSignal): Promise<{readonly latencyMs: number; readonly remoteProjects: ReadonlyArray<string>}>;
-    listObjects(prefix: string, signal?: AbortSignal): Promise<ReadonlyArray<RemoteObjectItem>>;
-    getObject(key: string, signal?: AbortSignal): Promise<RemoteObjectBody>;
-    putObject(key: string, bytes: Uint8Array, contentType?: string, signal?: AbortSignal): Promise<PutObjectResult>;
-    deleteObject(key: string, signal?: AbortSignal): Promise<void>;
-}
+export type {PutObjectResult, RemoteObjectBody, RemoteObjectItem};
+/** 兼容别名：所有远端存储适配器均实现 RemoteStore。 */
+export type S3Store = RemoteStore;
 
 export class S3HttpError extends Error {
     readonly status: number;

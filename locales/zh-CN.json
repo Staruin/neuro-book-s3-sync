@@ -1,15 +1,19 @@
 {
     "manifest": {
-        "displayName": "S3 / R2 作品同步",
-        "description": "将 NeuroBook 作品双向同步到 Cloudflare R2 或任意 S3 兼容存储，支持打开/关闭/定时触发、冲突副本与防误删保护。"
+        "displayName": "多云作品同步（S3 / WebDAV / Git / 本地）",
+        "description": "将 NeuroBook 作品双向同步到 Cloudflare R2 / S3、WebDAV（坚果云/NAS/Nextcloud/AList）、GitHub / Gitea 或本地挂载目录，支持打开/关闭/定时触发、冲突副本与防误删保护。"
     },
     "settingsPages": {
         "main": {
-            "title": "S3 / R2 同步",
-            "description": "配置 Cloudflare R2 或 S3 兼容对象存储的连接信息、同步触发时机与冲突策略。"
+            "title": "云端同步",
+            "description": "选择同步后端（S3 / R2、WebDAV、GitHub / Gitea、本地目录），配置连接信息、触发时机与冲突保护策略。"
         }
     },
     "settings": {
+        "provider": {
+            "title": "同步服务类型",
+            "description": "可在“用户”标签下设为全局默认后端，也可在“本作品”标签下为单部作品单独切换不同后端。"
+        },
         "endpoint": {
             "title": "S3 Endpoint 地址",
             "description": "例如 Cloudflare R2：https://<AccountID>.r2.cloudflarestorage.com（仅用户层保存，不随作品同步）。"
@@ -35,16 +39,68 @@
             "description": "Cloudflare R2 自定义端点与自建 MinIO/RustFS 建议开启（endpoint/bucket/key）。"
         },
         "basePrefix": {
-            "title": "云端基础前缀目录",
+            "title": "S3 基础前缀目录",
             "description": "在存储桶内隔离 NeuroBook 作品的根目录前缀，默认 neuro-book。"
+        },
+        "webdavUrl": {
+            "title": "WebDAV 服务器地址",
+            "description": "例如坚果云 https://dav.jianguoyun.com/dav/ 或 NAS/AList WebDAV 地址（仅用户层保存）。"
+        },
+        "webdavUsername": {
+            "title": "WebDAV 用户名",
+            "description": "坚果云填写账号邮箱，NAS/Nextcloud/AList 填写对应登录用户名。"
+        },
+        "webdavPassword": {
+            "title": "WebDAV 密码 / 应用密码",
+            "description": "坚果云请填写“应用专用密码”；仅保存在本机用户配置中，默认脱敏显示。"
+        },
+        "webdavAuthType": {
+            "title": "WebDAV 认证方式",
+            "description": "自动模式会先尝试 Basic，遇 401 Digest 质询时自动切换为 Digest 认证。"
+        },
+        "webdavBasePrefix": {
+            "title": "WebDAV 基础目录前缀",
+            "description": "在 WebDAV 根目录下的子目录名，默认 neuro-book。"
+        },
+        "gitApiBaseUrl": {
+            "title": "Git API 根地址",
+            "description": "GitHub 保持默认 https://api.github.com；自建 Gitea / Forgejo 填写 https://你的域名/api/v1。"
+        },
+        "gitOwner": {
+            "title": "仓库所有者（Owner / 组织名）",
+            "description": "GitHub 或 Gitea 用户名 / 组织名。"
+        },
+        "gitRepo": {
+            "title": "仓库名称（Repository）",
+            "description": "建议新建一个私有仓库专门用于存放作品同步数据。"
+        },
+        "gitBranch": {
+            "title": "目标分支（Branch）",
+            "description": "默认 main，也可自定义其他分支名。"
+        },
+        "gitToken": {
+            "title": "访问令牌（Personal Access Token）",
+            "description": "需要该仓库的 Contents 读写权限；仅保存在本机用户配置中，默认脱敏显示。"
+        },
+        "gitBasePrefix": {
+            "title": "仓库内基础目录前缀",
+            "description": "在仓库内的根目录前缀，默认 neuro-book，留空则直接放仓库根目录。"
+        },
+        "localSyncRoot": {
+            "title": "本地 / 挂载同步根目录",
+            "description": "例如 NAS SMB 盘 Z:\\NeuroBookBackup、\\\\NAS\\Books 或 OneDrive/iCloud 本地同步目录。"
+        },
+        "localBasePrefix": {
+            "title": "同步目录基础前缀",
+            "description": "在目标同步目录下的子文件夹名，默认 neuro-book。"
         },
         "enabled": {
             "title": "启用本作品自动同步",
             "description": "可在“本作品”标签下为单部作品单独关闭或开启同步。"
         },
         "remoteProjectDir": {
-            "title": "云端作品目录名（可选）",
-            "description": "留空则自动使用当前作品文件夹名；自定义后可让不同设备映射至同一云端路径。"
+            "title": "远端作品目录名（可选）",
+            "description": "留空则自动使用当前作品文件夹名；自定义后可让不同设备映射至同一远端路径。"
         },
         "syncOnOpen": {
             "title": "打开作品时自动同步",
@@ -64,7 +120,7 @@
         },
         "conflictStrategy": {
             "title": "双端冲突处理策略",
-            "description": "当本地与云端均修改了同一文件时的处理方式；强烈推荐默认“保留两份”。"
+            "description": "当本地与远端均修改了同一文件时的处理方式；强烈推荐默认“保留两份”。"
         },
         "deleteProtectionPercent": {
             "title": "防误删保护阈值（%）",
@@ -80,61 +136,83 @@
         },
         "concurrency": {
             "title": "同步并发连接数",
-            "description": "同时上传或下载的文件数量，默认 4。"
+            "description": "同时上传或下载的文件数量，默认 4（Git 写入会自动串行提交以避免分支冲突）。"
         }
     },
     "views": {
         "panel": {
-            "title": "S3 / R2 同步"
+            "title": "云端同步"
         }
     },
     "statusItems": {
         "status": {
-            "title": "S3 / R2 同步状态"
+            "title": "云端同步状态"
         }
     },
     "commands": {
         "sync-now": {
-            "title": "S3 同步：立即双向同步"
+            "title": "云端同步：立即双向同步"
         },
         "push-now": {
-            "title": "S3 同步：强制推送本地到云端"
+            "title": "云端同步：强制推送本地到远端"
         },
         "pull-now": {
-            "title": "S3 同步：强制从云端拉取到本地"
+            "title": "云端同步：强制从远端拉取到本地"
         },
         "open-panel": {
-            "title": "S3 同步：打开同步面板"
+            "title": "云端同步：打开同步面板"
         }
     },
+    "providers": {
+        "s3": "S3 / Cloudflare R2",
+        "webdav": "WebDAV（坚果云 / NAS / AList）",
+        "github": "GitHub / Gitea 仓库",
+        "local": "本地 / 挂载目录（SMB / 网盘）",
+        "shortS3": "S3/R2",
+        "shortWebdav": "WebDAV",
+        "shortGithub": "Git",
+        "shortLocal": "本地目录"
+    },
     "page": {
-        "sectionConnection": "Cloudflare R2 / S3 连接配置（仅本机保存）",
+        "sectionProvider": "同步后端选择",
+        "sectionConnectionS3": "S3 / Cloudflare R2 连接配置（仅本机保存）",
+        "sectionConnectionWebdav": "WebDAV 连接配置（仅本机保存）",
+        "sectionConnectionGithub": "GitHub / Gitea 连接配置（仅本机保存）",
+        "sectionConnectionLocal": "本地 / 挂载目录配置（仅本机保存）",
         "sectionTriggers": "同步触发时机",
         "sectionScope": "作品路径与同步范围",
         "sectionSafety": "冲突策略与防误删保护",
-        "r2Hint": "Cloudflare R2 快速配置：Endpoint 填 https://<AccountID>.r2.cloudflarestorage.com，Region 填 auto，并保持 Path-Style 开启。",
-        "userLayerOnlyNotice": "连接凭据属于安全敏感配置，仅在“用户”标签下可编辑，不会写入作品目录。",
-        "testConnection": "测试 S3 / R2 连接",
+        "hintS3": "Cloudflare R2 快速配置：Endpoint 填 https://<AccountID>.r2.cloudflarestorage.com，Region 填 auto，保持 Path-Style 开启。",
+        "hintWebdav": "WebDAV 兼容坚果云（需在网页安全选项中生成应用密码）、群晖/飞牛 NAS、Nextcloud 与 AList，自动使用 Depth: 1 扫描与自动建目录。",
+        "hintGithub": "无需安装 Git，只需在 GitHub 或自建 Gitea 创建私有仓库并生成带 Contents 读写权限的 Token，每次同步自动保留 Git 历史记录。",
+        "hintLocal": "可将作品双向同步到挂载的 NAS SMB 共享盘、移动硬盘或 OneDrive / iCloud 本地目录，同时享有三方冲突副本与防误删保护。",
+        "userLayerOnlyNotice": "连接凭据与路径属于本机安全配置，仅在“用户”标签下可编辑，不会写入作品目录。",
+        "testConnection": "测试当前后端连接",
         "testing": "正在测试连接…",
-        "testSuccess": "连接成功（{{latencyMs}} ms），已找到 {{projectCount}} 个云端作品目录。",
+        "testSuccess": "连接成功（{{latencyMs}} ms），已发现 {{projectCount}} 个远端作品目录。",
         "testFailed": "连接失败：{{reason}}",
         "toggleSecret": "显示或隐藏密钥",
         "saveFailed": "设置未保存（{{code}}）：{{detail}}",
+        "authAuto": "自动（Basic 优先，自动兼容 Digest）",
+        "authBasic": "仅 Basic 认证",
         "strategyKeepBoth": "保留两份（生成 .conflict 副本，最安全）",
         "strategyNewer": "按最新修改时间覆盖",
-        "strategyLocalWins": "始终以本地为准（覆盖云端）",
-        "strategyRemoteWins": "始终以云端为准（覆盖本地）",
+        "strategyLocalWins": "始终以本地为准（覆盖远端）",
+        "strategyRemoteWins": "始终以远端为准（覆盖本地）",
         "placeholderEndpoint": "https://<AccountID>.r2.cloudflarestorage.com",
         "placeholderBucket": "my-neurobook-bucket",
+        "placeholderWebdavUrl": "https://dav.jianguoyun.com/dav/",
+        "placeholderGitApi": "https://api.github.com",
+        "placeholderLocalRoot": "Z:\\NeuroBookBackup 或 \\\\NAS\\Books",
         "placeholderRemoteDir": "留空则默认使用当前作品文件夹名",
         "placeholderIgnore": "# 例如：\n*.bak\nassets/raw/**"
     },
     "panel": {
         "loading": "正在连接本作品同步服务…",
-        "unconfiguredTitle": "尚未配置 S3 / R2 连接",
-        "unconfiguredDesc": "请先在“设置 → 插件 → S3 / R2 同步”中填写 Endpoint、Bucket 与访问密钥。",
+        "unconfiguredTitle": "尚未配置 {{provider}} 连接",
+        "unconfiguredDesc": "请先在“设置 → 插件 → 云端同步”中完成该同步后端的连接配置。",
         "disabledNotice": "本作品已关闭自动同步，但仍可手动点击下方按钮同步。",
-        "remotePathLabel": "云端路径",
+        "remotePathLabel": "远端路径",
         "lastSyncLabel": "上次同步",
         "neverSynced": "尚未同步",
         "syncNow": "立即双向同步",
@@ -148,16 +226,16 @@
         "deleteBlockTitle": "已触发防误删保护",
         "deleteBlockDesc": "本次计划删除{{side}}端 {{deleteCount}} / {{baselineCount}} 个文件（{{deletePercent}}%，阈值 {{thresholdPercent}}%），已自动中止。",
         "sideLocal": "本地",
-        "sideRemote": "云端",
+        "sideRemote": "远端",
         "forceContinue": "确认并强制继续",
         "conflictsTitle": "待处理冲突（{{count}}）",
-        "conflictsHint": "已将云端版本另存为本地 .conflict 副本（不会上传云端）。手动合并后删除副本再点同步即可自动上传，或直接点击下方按钮一键覆盖。",
-        "conflictCopyLabel": "云端副本：{{copyPath}}",
-        "resolveUseLocal": "用本地覆盖云端",
-        "resolveUseRemote": "用云端覆盖本地",
+        "conflictsHint": "已将远端版本另存为本地 .conflict 副本（不会上传）。手动合并后删除副本再点同步即可自动上传，或直接点击下方按钮一键覆盖。",
+        "conflictCopyLabel": "远端副本：{{copyPath}}",
+        "resolveUseLocal": "用本地覆盖远端",
+        "resolveUseRemote": "用远端覆盖本地",
         "previewTitle": "变更预览",
-        "previewEmpty": "本地与云端完全一致，无需同步。",
-        "previewSummary": "上传 {{uploads}} · 下载 {{downloads}} · 删本地 {{localDeletes}} · 删云端 {{remoteDeletes}} · 冲突 {{conflicts}}",
+        "previewEmpty": "本地与远端完全一致，无需同步。",
+        "previewSummary": "上传 {{uploads}} · 下载 {{downloads}} · 删本地 {{localDeletes}} · 删远端 {{remoteDeletes}} · 冲突 {{conflicts}}",
         "logsTitle": "最近同步记录",
         "logsEmpty": "暂无同步记录。",
         "reconnect": "重新连接",
@@ -176,13 +254,13 @@
         "triggerManual": "手动"
     },
     "statusBar": {
-        "unconfigured": "S3 未配置",
-        "syncing": "S3 同步中…",
-        "conflict": "S3 冲突 ({{count}})",
-        "warning": "S3 防误删拦截",
-        "error": "S3 同步失败",
-        "synced": "S3 已同步",
-        "idle": "S3 就绪",
-        "tooltipClick": "点击打开 S3 / R2 同步面板（{{detail}}）"
+        "unconfigured": "{{provider}} 未配置",
+        "syncing": "{{provider}} 同步中…",
+        "conflict": "{{provider}} 冲突 ({{count}})",
+        "warning": "{{provider}} 防误删拦截",
+        "error": "{{provider}} 同步失败",
+        "synced": "{{provider}} 已同步",
+        "idle": "{{provider}} 就绪",
+        "tooltipClick": "点击打开云端同步面板（{{detail}}）"
     }
 }

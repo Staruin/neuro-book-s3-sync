@@ -11,9 +11,10 @@
 
 import {parseIgnorePatterns, shouldIgnorePath} from "../shared/ignore";
 import type {IgnoreOptions} from "../shared/ignore";
-import {buildProjectRemotePrefix, stripRemotePrefix} from "../shared/s3-xml";
+import {stripRemotePrefix} from "../shared/s3-xml";
 import {computeSyncPlan} from "../shared/sync-planner";
 import type {
+    AllProviderConfigs,
     ConflictItem,
     ConflictResolutionChoice,
     ManifestEntry,
@@ -21,7 +22,6 @@ import type {
     ProjectSyncConfig,
     ProjectSyncState,
     RemoteFileEntry,
-    S3ConnectionConfig,
     SyncAction,
     SyncLogEntry,
     SyncManifest,
@@ -30,8 +30,14 @@ import type {
     SyncTrigger,
 } from "../shared/sync-types";
 import type {LocalWorkspaceIO} from "./local-fs";
-import {isS3Configured, sha256Hex} from "./s3-client";
-import type {S3Store} from "./s3-client";
+import {
+    buildManifestTargetKey,
+    isManifestMatchingTarget,
+    isProviderConfigured,
+    resolveRemotePrefix,
+} from "./provider-factory";
+import type {RemoteStore} from "./remote-store";
+import {sha256Hex} from "./s3-client";
 
 export interface ManifestStore {
     load(): Promise<{readonly manifest: SyncManifest | null; readonly logs: ReadonlyArray<SyncLogEntry>}>;
@@ -41,8 +47,8 @@ export interface ManifestStore {
 export interface SyncRunnerDeps {
     readonly localIO: LocalWorkspaceIO;
     readonly manifestStore: ManifestStore;
-    readonly getConfig: () => {readonly s3: S3ConnectionConfig; readonly project: ProjectSyncConfig};
-    readonly createStore: (config: S3ConnectionConfig) => S3Store;
+    readonly getConfig: () => {readonly providers: AllProviderConfigs; readonly project: ProjectSyncConfig};
+    readonly createStore: (providers: AllProviderConfigs) => RemoteStore;
     readonly now?: () => number;
     readonly onStateChange?: (state: ProjectSyncState) => void;
     readonly onDiagnostic?: (level: "info" | "warn" | "error", event: string, message: string, data?: Record<string, unknown>) => void;
@@ -104,6 +110,7 @@ export class ProjectSyncRunner {
         this.deps = deps;
         this.now = deps.now ?? (() => Date.now());
         this.state = {
+            provider: "s3",
             status: "idle",
             configured: false,
             enabled: true,
@@ -139,13 +146,20 @@ export class ProjectSyncRunner {
         return this.currentAbort !== null;
     }
 
-    /** 配置变更后刷新展示状态（如已配置状态、云端路径、开关状态）。 */
+    /** 配置变更后刷新展示状态（如已配置状态、当前后端、远端路径、开关状态）。 */
     refreshStaticState(): ProjectSyncState {
-        const {s3, project} = this.deps.getConfig();
-        const configured = isS3Configured(s3);
+        const {providers, project} = this.deps.getConfig();
+        const configured = isProviderConfigured(providers);
         const dirName = project.remoteProjectDir.trim() || this.projectName || "project";
-        const remotePrefix = buildProjectRemotePrefix(s3.basePrefix, dirName);
+        const remotePrefix = resolveRemotePrefix(providers, dirName);
         const lastLog = this.logs[0] ?? null;
+
+        // 若当前切换到了其他后端或远端目录，展示与当前目标匹配的冲突集合
+        const matchingManifest =
+            this.manifest !== null && isManifestMatchingTarget(this.manifest.remotePrefix, providers, remotePrefix)
+                ? this.manifest
+                : null;
+        this.activeConflicts = conflictItemsOf(matchingManifest?.pendingConflicts);
 
         let status = this.state.status;
         if (!this.isSyncing()) {
@@ -166,12 +180,13 @@ export class ProjectSyncRunner {
 
         this.emitState({
             ...this.state,
+            provider: providers.provider,
             status,
             configured,
             enabled: project.enabled,
             projectName: this.projectName,
             remotePrefix,
-            lastSyncAt: this.manifest?.updatedAt ?? lastLog?.timestamp ?? null,
+            lastSyncAt: matchingManifest?.updatedAt ?? lastLog?.timestamp ?? null,
             logs: [...this.logs],
             activeConflicts: [...this.activeConflicts],
         });
@@ -206,9 +221,14 @@ export class ProjectSyncRunner {
         };
     }
 
-    private resolveRemotePrefix(s3: S3ConnectionConfig, project: ProjectSyncConfig): string {
+    private resolvePrefix(providers: AllProviderConfigs, project: ProjectSyncConfig): string {
         const dirName = project.remoteProjectDir.trim() || this.projectName || "project";
-        return buildProjectRemotePrefix(s3.basePrefix, dirName);
+        return resolveRemotePrefix(providers, dirName);
+    }
+
+    private matchingManifest(providers: AllProviderConfigs, remotePrefix: string): SyncManifest | null {
+        if (this.manifest === null) return null;
+        return isManifestMatchingTarget(this.manifest.remotePrefix, providers, remotePrefix) ? this.manifest : null;
     }
 
     private async collectExistingConflictCopies(manifest: SyncManifest | null): Promise<Set<string>> {
@@ -226,7 +246,7 @@ export class ProjectSyncRunner {
     }
 
     private async scanRemoteMap(
-        store: S3Store,
+        store: RemoteStore,
         remotePrefix: string,
         ignore: IgnoreOptions,
         signal?: AbortSignal,
@@ -251,14 +271,14 @@ export class ProjectSyncRunner {
 
     async previewPlan(mode: SyncMode = "bidirectional", signal?: AbortSignal): Promise<SyncPlan> {
         if (!this.initialized) await this.init();
-        const {s3, project} = this.deps.getConfig();
-        if (!isS3Configured(s3)) {
-            throw new Error("尚未完成 S3 / R2 连接配置");
+        const {providers, project} = this.deps.getConfig();
+        if (!isProviderConfigured(providers)) {
+            throw new Error("尚未完成当前同步后端的连接配置");
         }
-        const remotePrefix = this.resolveRemotePrefix(s3, project);
+        const remotePrefix = this.resolvePrefix(providers, project);
         const ignore = this.getIgnoreOptions(project);
-        const store = this.deps.createStore(s3);
-        const effectiveManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+        const store = this.deps.createStore(providers);
+        const effectiveManifest = this.matchingManifest(providers, remotePrefix);
         const [localFiles, remoteFiles, existingConflictCopies] = await Promise.all([
             this.deps.localIO.scanFiles(ignore, signal),
             this.scanRemoteMap(store, remotePrefix, ignore, signal),
@@ -276,36 +296,38 @@ export class ProjectSyncRunner {
 
     /**
      * 单文件一键解决冲突：
-     * - `use-local`：将本机当前版本上传覆盖云端，更新基线，并清理本地 `.conflict-*` 副本；
-     * - `use-remote`：从云端拉取版本覆盖本机文件，更新基线，并清理本地 `.conflict-*` 副本。
+     * - `use-local`：将本机当前版本上传覆盖远端，更新基线，并清理本地 `.conflict-*` 副本；
+     * - `use-remote`：从远端拉取版本覆盖本机文件，更新基线，并清理本地 `.conflict-*` 副本。
      */
     async resolveConflict(path: string, choice: ConflictResolutionChoice): Promise<ProjectSyncState> {
         if (!this.initialized) await this.init();
         if (this.currentAbort !== null) {
             throw new Error("当前作品正在同步中，请稍候");
         }
-        const {s3, project} = this.deps.getConfig();
-        if (!isS3Configured(s3)) {
+        const {providers, project} = this.deps.getConfig();
+        if (!isProviderConfigured(providers)) {
             this.refreshStaticState();
-            throw new Error("尚未完成 S3 / R2 连接配置");
+            throw new Error("尚未完成当前同步后端的连接配置");
         }
 
-        const remotePrefix = this.resolveRemotePrefix(s3, project);
+        const remotePrefix = this.resolvePrefix(providers, project);
+        const targetKey = buildManifestTargetKey(providers, remotePrefix);
         const startedAt = this.now();
         const abort = new AbortController();
         this.currentAbort = abort;
 
         this.emitState({
             ...this.state,
+            provider: providers.provider,
             status: "syncing",
             syncing: true,
             lastError: null,
         });
 
         try {
-            const store = this.deps.createStore(s3);
+            const store = this.deps.createStore(providers);
             const fullKey = `${remotePrefix}${path}`;
-            const prevManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+            const prevManifest = this.matchingManifest(providers, remotePrefix);
             const nextFiles: Record<string, ManifestEntry> = {...(prevManifest?.files ?? {})};
             const nextPending: Record<string, PendingConflict> = {...(prevManifest?.pendingConflicts ?? {})};
             const pendingRecord = nextPending[path];
@@ -350,7 +372,7 @@ export class ProjectSyncRunner {
 
             const finishedAt = this.now();
             this.manifest = {
-                remotePrefix,
+                remotePrefix: targetKey,
                 updatedAt: finishedAt,
                 files: nextFiles,
                 pendingConflicts: nextPending,
@@ -358,8 +380,8 @@ export class ProjectSyncRunner {
             this.activeConflicts = conflictItemsOf(nextPending);
 
             const summary = choice === "use-local"
-                ? `已解决冲突（保留本地并覆盖云端）：${path}`
-                : `已解决冲突（采用云端并覆盖本地）：${path}`;
+                ? `已解决冲突（保留本地并覆盖远端）：${path}`
+                : `已解决冲突（采用远端并覆盖本地）：${path}`;
 
             this.pushLog({
                 id: `${String(finishedAt)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -379,6 +401,7 @@ export class ProjectSyncRunner {
 
             this.emitState({
                 ...this.state,
+                provider: providers.provider,
                 status: this.activeConflicts.length > 0 ? "conflict" : "success",
                 syncing: false,
                 lastSyncAt: finishedAt,
@@ -414,13 +437,14 @@ export class ProjectSyncRunner {
             throw new Error("当前作品正在同步中，请稍候");
         }
 
-        const {s3, project} = this.deps.getConfig();
+        const {providers, project} = this.deps.getConfig();
         const mode: SyncMode = options.mode ?? "bidirectional";
-        const remotePrefix = this.resolveRemotePrefix(s3, project);
+        const remotePrefix = this.resolvePrefix(providers, project);
+        const targetKey = buildManifestTargetKey(providers, remotePrefix);
 
-        if (!isS3Configured(s3)) {
+        if (!isProviderConfigured(providers)) {
             this.refreshStaticState();
-            throw new Error("尚未完成 S3 / R2 连接配置");
+            throw new Error("尚未完成当前同步后端的连接配置");
         }
 
         const startedAt = this.now();
@@ -436,6 +460,7 @@ export class ProjectSyncRunner {
 
         this.emitState({
             ...this.state,
+            provider: providers.provider,
             status: "syncing",
             configured: true,
             enabled: project.enabled,
@@ -446,11 +471,11 @@ export class ProjectSyncRunner {
         });
 
         const ignore = this.getIgnoreOptions(project);
-        const store = this.deps.createStore(s3);
+        const store = this.deps.createStore(providers);
 
         try {
-            // 若切换了远端路径前缀，清空旧前缀基线以免误判删除
-            const prevManifest = this.manifest?.remotePrefix === remotePrefix ? this.manifest : null;
+            // 若切换了后端或远端路径前缀，清空旧目标基线以免误判删除
+            const prevManifest = this.matchingManifest(providers, remotePrefix);
             const [localFiles, remoteFiles, existingConflictCopies] = await Promise.all([
                 this.deps.localIO.scanFiles(ignore, abort.signal),
                 this.scanRemoteMap(store, remotePrefix, ignore, abort.signal),
@@ -653,7 +678,7 @@ export class ProjectSyncRunner {
             } finally {
                 // 即使中途失败/取消，也将已完成项的基线与冲突记录持久化
                 const updatedAt = this.now();
-                this.manifest = {remotePrefix, updatedAt, files: nextFiles, pendingConflicts: nextPending};
+                this.manifest = {remotePrefix: targetKey, updatedAt, files: nextFiles, pendingConflicts: nextPending};
                 this.activeConflicts = conflictItemsOf(nextPending);
                 await this.deps.manifestStore.save(this.manifest, this.logs).catch(() => {});
             }

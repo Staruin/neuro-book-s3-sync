@@ -8,7 +8,7 @@ import {sha256Hex} from "../backend/s3-client";
 import type {PutObjectResult, RemoteObjectBody, RemoteObjectItem, S3Store} from "../backend/s3-client";
 import {ProjectSyncRunner} from "../backend/sync-runner";
 import type {ManifestStore} from "../backend/sync-runner";
-import type {ProjectSyncConfig, S3ConnectionConfig, SyncLogEntry, SyncManifest} from "../shared/sync-types";
+import type {AllProviderConfigs, ProjectSyncConfig, S3ConnectionConfig, SyncLogEntry, SyncManifest} from "../shared/sync-types";
 
 class MemoryS3Store implements S3Store {
     readonly objects = new Map<string, {bytes: Uint8Array; etag: string; lastModifiedMs: number}>();
@@ -70,6 +70,14 @@ const TEST_S3: S3ConnectionConfig = {
     basePrefix: "neuro-book",
 };
 
+const TEST_PROVIDERS: AllProviderConfigs = {
+    provider: "s3",
+    s3: TEST_S3,
+    webdav: {url: "", username: "", password: "", authType: "auto", basePrefix: "neuro-book"},
+    github: {apiBaseUrl: "https://api.github.com", owner: "", repo: "", branch: "main", token: "", basePrefix: "neuro-book"},
+    local: {rootDir: "", basePrefix: "neuro-book"},
+};
+
 const TEST_PROJECT_CFG: ProjectSyncConfig = {
     enabled: true,
     remoteProjectDir: "测试长篇",
@@ -103,7 +111,7 @@ describe("ProjectSyncRunner end-to-end two-device sync", () => {
             const runnerA = new ProjectSyncRunner({
                 localIO: createLocalWorkspaceIO(dirA),
                 manifestStore: new MemoryManifestStore(),
-                getConfig: () => ({s3: TEST_S3, project: TEST_PROJECT_CFG}),
+                getConfig: () => ({providers: TEST_PROVIDERS, project: TEST_PROJECT_CFG}),
                 createStore: () => s3,
                 now: () => (tick += 1000),
             });
@@ -121,7 +129,7 @@ describe("ProjectSyncRunner end-to-end two-device sync", () => {
             const runnerB = new ProjectSyncRunner({
                 localIO: createLocalWorkspaceIO(dirB),
                 manifestStore: new MemoryManifestStore(),
-                getConfig: () => ({s3: TEST_S3, project: TEST_PROJECT_CFG}),
+                getConfig: () => ({providers: TEST_PROVIDERS, project: TEST_PROJECT_CFG}),
                 createStore: () => s3,
                 now: () => (tick += 1000),
             });

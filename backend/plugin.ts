@@ -1,14 +1,8 @@
 /**
- * `neko.s3-sync` 后端定义（包含 `server` 与 `project` 两个入口）：
+ * `neko.s3-sync` 后端定义（包含 `server` 与 `project` 两个入口，支持 S3/R2、WebDAV、GitHub/Gitea、本地挂载目录）：
  *
- * 1. `server` 入口：提供 `s3AdminContract`，供设置页在未打开任何作品时即可测试 Cloudflare R2 / S3 连接并列出远端目录。
- * 2. `project` 入口：随每个打开的作品子进程激活（`onStartup`），负责：
- *    - 从 `nbook.storage`（`.nbook/storage.sqlite`）读写本机上次同步基线与历史日志；
- *    - 打开时自动同步（`syncOnOpen`）；
- *    - 定时自动同步（`autoSyncIntervalMinutes`，经 `hostClockKey` 调度并随设置热更新）；
- *    - 可选本地改动防抖同步（`syncOnSaveDelaySeconds`）；
- *    - 窗口离开或进程有序关闭时快速增量同步（`syncOnClose`，限时 12 秒，安全落在 20 秒停止上限内）；
- *    - 提供 `projectSyncContract` 供侧栏视图、状态栏与命令面板实时控制和订阅。
+ * 1. `server` 入口：提供 `s3AdminContract`，供设置页测试任意同步后端的连接并列出远端已有作品目录。
+ * 2. `project` 入口：随每个打开的作品子进程激活（`onStartup`），读取当前作品的有效后端（支持单作品覆盖）并执行全生命周期同步。
  */
 
 import {watch as fsWatch} from "node:fs";
@@ -36,9 +30,18 @@ import {
     enabledSetting,
     endpointSetting,
     forcePathStyleSetting,
+    gitApiBaseUrlSetting,
+    gitBasePrefixSetting,
+    gitBranchSetting,
+    gitOwnerSetting,
+    gitRepoSetting,
+    gitTokenSetting,
     ignorePatternsSetting,
+    localBasePrefixSetting,
+    localSyncRootSetting,
     plugin,
     projectSyncContract,
+    providerSetting,
     regionSetting,
     remoteProjectDirSetting,
     s3AdminContract,
@@ -48,17 +51,22 @@ import {
     syncOnOpenSetting,
     syncOnSaveDelaySecondsSetting,
     syncProjectMetaSetting,
+    webdavAuthTypeSetting,
+    webdavBasePrefixSetting,
+    webdavPasswordSetting,
+    webdavUrlSetting,
+    webdavUsernameSetting,
 } from "../shared/contracts";
 import {shouldIgnorePath} from "../shared/ignore";
 import type {
+    AllProviderConfigs,
     ProjectSyncConfig,
     ProjectSyncState,
-    S3ConnectionConfig,
     SyncLogEntry,
     SyncManifest,
 } from "../shared/sync-types";
 import {createLocalWorkspaceIO} from "./local-fs";
-import {isS3Configured, S3Client, validateS3Config} from "./s3-client";
+import {basePrefixOf, createRemoteStore, isProviderConfigured, validateProviderConfig} from "./provider-factory";
 import {ProjectSyncRunner} from "./sync-runner";
 import type {ManifestStore} from "./sync-runner";
 
@@ -105,15 +113,37 @@ const syncStateRecord = defineRecord({
     maxBytes: 1024 * 1024,
 });
 
-function readS3Config(settings: SettingsService): S3ConnectionConfig {
+function readProviderConfigs(settings: SettingsService): AllProviderConfigs {
     return {
-        endpoint: settings.get(endpointSetting),
-        bucket: settings.get(bucketSetting),
-        region: settings.get(regionSetting) || "auto",
-        accessKeyId: settings.get(accessKeyIdSetting),
-        secretAccessKey: settings.get(secretAccessKeySetting),
-        forcePathStyle: settings.get(forcePathStyleSetting),
-        basePrefix: settings.get(basePrefixSetting),
+        provider: settings.get(providerSetting),
+        s3: {
+            endpoint: settings.get(endpointSetting),
+            bucket: settings.get(bucketSetting),
+            region: settings.get(regionSetting) || "auto",
+            accessKeyId: settings.get(accessKeyIdSetting),
+            secretAccessKey: settings.get(secretAccessKeySetting),
+            forcePathStyle: settings.get(forcePathStyleSetting),
+            basePrefix: settings.get(basePrefixSetting),
+        },
+        webdav: {
+            url: settings.get(webdavUrlSetting),
+            username: settings.get(webdavUsernameSetting),
+            password: settings.get(webdavPasswordSetting),
+            authType: settings.get(webdavAuthTypeSetting),
+            basePrefix: settings.get(webdavBasePrefixSetting),
+        },
+        github: {
+            apiBaseUrl: settings.get(gitApiBaseUrlSetting) || "https://api.github.com",
+            owner: settings.get(gitOwnerSetting),
+            repo: settings.get(gitRepoSetting),
+            branch: settings.get(gitBranchSetting) || "main",
+            token: settings.get(gitTokenSetting),
+            basePrefix: settings.get(gitBasePrefixSetting),
+        },
+        local: {
+            rootDir: settings.get(localSyncRootSetting),
+            basePrefix: settings.get(localBasePrefixSetting),
+        },
     };
 }
 
@@ -171,7 +201,7 @@ const CLOSE_SYNC_TIMEOUT_MS = 12_000;
 const RECENT_SYNC_DEDUP_MS = 5_000;
 
 export const backendPlugin = plugin.definition([
-    // === 1. Server 入口：测试连接 ===
+    // === 1. Server 入口：测试任意同步后端连接 ===
     plugin.entry({
         id: "server",
         location: "server",
@@ -186,23 +216,46 @@ export const backendPlugin = plugin.definition([
                     provideRemote(s3AdminContract, () => ({
                         methods: {
                             testConnection: async (input, {signal, ok, fail}) => {
-                                const saved = readS3Config(settings);
-                                const merged: S3ConnectionConfig = {
-                                    endpoint: input.endpoint ?? saved.endpoint,
-                                    bucket: input.bucket ?? saved.bucket,
-                                    region: (input.region ?? saved.region) || "auto",
-                                    accessKeyId: input.accessKeyId ?? saved.accessKeyId,
-                                    secretAccessKey: input.secretAccessKey ?? saved.secretAccessKey,
-                                    forcePathStyle: input.forcePathStyle ?? saved.forcePathStyle,
-                                    basePrefix: input.basePrefix ?? saved.basePrefix,
+                                const saved = readProviderConfigs(settings);
+                                const merged: AllProviderConfigs = {
+                                    provider: input.provider ?? saved.provider,
+                                    s3: {
+                                        endpoint: input.endpoint ?? saved.s3.endpoint,
+                                        bucket: input.bucket ?? saved.s3.bucket,
+                                        region: (input.region ?? saved.s3.region) || "auto",
+                                        accessKeyId: input.accessKeyId ?? saved.s3.accessKeyId,
+                                        secretAccessKey: input.secretAccessKey ?? saved.s3.secretAccessKey,
+                                        forcePathStyle: input.forcePathStyle ?? saved.s3.forcePathStyle,
+                                        basePrefix: input.basePrefix ?? saved.s3.basePrefix,
+                                    },
+                                    webdav: {
+                                        url: input.webdavUrl ?? saved.webdav.url,
+                                        username: input.webdavUsername ?? saved.webdav.username,
+                                        password: input.webdavPassword ?? saved.webdav.password,
+                                        authType: input.webdavAuthType ?? saved.webdav.authType,
+                                        basePrefix: input.webdavBasePrefix ?? saved.webdav.basePrefix,
+                                    },
+                                    github: {
+                                        apiBaseUrl: (input.gitApiBaseUrl ?? saved.github.apiBaseUrl) || "https://api.github.com",
+                                        owner: input.gitOwner ?? saved.github.owner,
+                                        repo: input.gitRepo ?? saved.github.repo,
+                                        branch: (input.gitBranch ?? saved.github.branch) || "main",
+                                        token: input.gitToken ?? saved.github.token,
+                                        basePrefix: input.gitBasePrefix ?? saved.github.basePrefix,
+                                    },
+                                    local: {
+                                        rootDir: input.localSyncRoot ?? saved.local.rootDir,
+                                        basePrefix: input.localBasePrefix ?? saved.local.basePrefix,
+                                    },
                                 };
-                                const invalid = validateS3Config(merged);
+
+                                const invalid = validateProviderConfig(merged);
                                 if (invalid !== null) {
                                     return fail("invalid-config", {message: invalid});
                                 }
                                 try {
-                                    const client = new S3Client(merged);
-                                    const result = await client.testConnection(merged.basePrefix, signal);
+                                    const store = createRemoteStore(merged);
+                                    const result = await store.testConnection(basePrefixOf(merged), signal);
                                     return ok({
                                         latencyMs: result.latencyMs,
                                         remoteProjects: [...result.remoteProjects],
@@ -213,7 +266,7 @@ export const backendPlugin = plugin.definition([
                                         level: "warn",
                                         event: "neko.s3-sync.test-failed",
                                         message,
-                                        data: {endpoint: merged.endpoint, bucket: merged.bucket},
+                                        data: {provider: merged.provider},
                                         source: {plugin: plugin.id, entry: "server"},
                                     });
                                     return fail("connection-failed", {message});
@@ -247,7 +300,6 @@ export const backendPlugin = plugin.definition([
             const clock: RuntimeClock = context.services.require(hostClockKey);
             const diagnostics = context.services.require(diagnosticsKey);
 
-            // 解析当前作品在磁盘上的真实根路径
             const rootRes = await workspaceFiles.readPath("project://");
             if (!rootRes.ok) {
                 throw new Error(`无法解析当前作品目录路径：${rootRes.code}`);
@@ -256,7 +308,7 @@ export const backendPlugin = plugin.definition([
 
             const opened = await storage.open(syncStateRecord);
             if (!opened.ok) {
-                throw new Error(`无法打开 S3 同步本地状态库：${opened.code}（${opened.detail}）`);
+                throw new Error(`无法打开同步本地状态库：${opened.code}（${opened.detail}）`);
             }
 
             const sinks = new Set<{readonly sink: RemoteSink<ProjectSyncState>; pushed: boolean}>();
@@ -272,10 +324,10 @@ export const backendPlugin = plugin.definition([
                 localIO: createLocalWorkspaceIO(projectRootPath, workspaceFiles),
                 manifestStore: createStorageManifestStore(opened.handle),
                 getConfig: () => ({
-                    s3: readS3Config(settings),
+                    providers: readProviderConfigs(settings),
                     project: readProjectSyncConfig(settings),
                 }),
-                createStore: (config) => new S3Client(config),
+                createStore: (providers) => createRemoteStore(providers, {localProjectRoot: projectRootPath}),
                 now: () => clock.now(),
                 onStateChange: emitState,
                 onDiagnostic: (level, event, message, data) => {
@@ -297,9 +349,9 @@ export const backendPlugin = plugin.definition([
             let watcher: FSWatcher | null = null;
 
             const canAutoSync = (): boolean => {
-                const s3 = readS3Config(settings);
+                const providers = readProviderConfigs(settings);
                 const project = readProjectSyncConfig(settings);
-                return project.enabled && isS3Configured(s3) && !context.signal.aborted;
+                return project.enabled && isProviderConfigured(providers) && !context.signal.aborted;
             };
 
             const triggerBackgroundSync = (trigger: "startup" | "interval" | "save" | "window-leave"): boolean => {
@@ -308,9 +360,7 @@ export const backendPlugin = plugin.definition([
                     const last = runner.getState().lastSyncAt;
                     if (last !== null && clock.now() - last < RECENT_SYNC_DEDUP_MS) return false;
                 }
-                void runner.sync({mode: "bidirectional", trigger}).catch(() => {
-                    // 错误已记录在 state 与诊断日志中，不抛出未处理拒绝
-                });
+                void runner.sync({mode: "bidirectional", trigger}).catch(() => {});
                 return true;
             };
 
@@ -319,8 +369,8 @@ export const backendPlugin = plugin.definition([
                 intervalCancel = null;
                 if (context.signal.aborted) return;
                 const project = readProjectSyncConfig(settings);
-                const s3 = readS3Config(settings);
-                if (!project.enabled || !isS3Configured(s3) || project.autoSyncIntervalMinutes <= 0) return;
+                const providers = readProviderConfigs(settings);
+                if (!project.enabled || !isProviderConfigured(providers) || project.autoSyncIntervalMinutes <= 0) return;
 
                 const delayMs = project.autoSyncIntervalMinutes * 60_000;
                 const scheduleNext = (): void => {
@@ -340,7 +390,7 @@ export const backendPlugin = plugin.definition([
                     try {
                         watcher.close();
                     } catch {
-                        // 忽略关闭 watcher 时的平台错误
+                        // ignore
                     }
                     watcher = null;
                 }
@@ -350,8 +400,8 @@ export const backendPlugin = plugin.definition([
                 closeWatcher();
                 if (context.signal.aborted) return;
                 const project = readProjectSyncConfig(settings);
-                const s3 = readS3Config(settings);
-                if (!project.enabled || !isS3Configured(s3) || project.syncOnSaveDelaySeconds <= 0) return;
+                const providers = readProviderConfigs(settings);
+                if (!project.enabled || !isProviderConfigured(providers) || project.syncOnSaveDelaySeconds <= 0) return;
 
                 try {
                     watcher = fsWatch(projectRootPath, {recursive: true}, (_eventType, filename) => {
@@ -371,12 +421,10 @@ export const backendPlugin = plugin.definition([
                         closeWatcher();
                     });
                 } catch {
-                    // 部分平台或网络文件系统不支持 recursive watch，静默降级为定时与开关同步
                     closeWatcher();
                 }
             };
 
-            // 监听设置变更，动态重载定时器、文件监视与界面展示状态
             settings.onDidChange(() => {
                 runner.refreshStaticState();
                 armIntervalTimer();
@@ -386,7 +434,6 @@ export const backendPlugin = plugin.definition([
             armIntervalTimer();
             armSaveWatcher();
 
-            // 打开作品时自动同步一次（略微延迟 800ms，不阻塞工作台首屏渲染）
             if (canAutoSync() && readProjectSyncConfig(settings).syncOnOpen) {
                 startupCancel = clock.schedule(() => {
                     startupCancel = null;
@@ -394,7 +441,6 @@ export const backendPlugin = plugin.definition([
                 }, 800);
             }
 
-            // 进程有序关闭时的清理与最后一次增量同步（限时 12 秒，确保不触碰 20 秒停止上限）
             context.onStop(async () => {
                 startupCancel?.();
                 startupCancel = null;
@@ -403,8 +449,8 @@ export const backendPlugin = plugin.definition([
                 closeWatcher();
 
                 const project = readProjectSyncConfig(settings);
-                const s3 = readS3Config(settings);
-                if (!project.enabled || !project.syncOnClose || !isS3Configured(s3)) return;
+                const providers = readProviderConfigs(settings);
+                if (!project.enabled || !project.syncOnClose || !isProviderConfigured(providers)) return;
                 if (runner.isSyncing()) return;
                 const last = runner.getState().lastSyncAt;
                 if (last !== null && clock.now() - last < RECENT_SYNC_DEDUP_MS) return;
@@ -416,7 +462,7 @@ export const backendPlugin = plugin.definition([
                         timeoutMs: CLOSE_SYNC_TIMEOUT_MS,
                     });
                 } catch {
-                    // 关闭期间的网络失败写入诊断即可，不阻断退出流程
+                    // ignore
                 }
             });
 
@@ -426,8 +472,8 @@ export const backendPlugin = plugin.definition([
                         methods: {
                             getState: async (_input, {ok}) => ok(runner.refreshStaticState()),
                             previewPlan: async ({mode}, {signal, ok, fail}) => {
-                                if (!isS3Configured(readS3Config(settings))) {
-                                    return fail("not-configured", {message: "尚未完成 S3 / R2 连接配置"});
+                                if (!isProviderConfigured(readProviderConfigs(settings))) {
+                                    return fail("not-configured", {message: "尚未完成当前同步后端的连接配置"});
                                 }
                                 try {
                                     const plan = await runner.previewPlan(mode ?? "bidirectional", signal);
@@ -440,8 +486,8 @@ export const backendPlugin = plugin.definition([
                                 }
                             },
                             syncNow: async ({mode, forceDelete, trigger}, {ok, fail}) => {
-                                if (!isS3Configured(readS3Config(settings))) {
-                                    return fail("not-configured", {message: "尚未完成 S3 / R2 连接配置"});
+                                if (!isProviderConfigured(readProviderConfigs(settings))) {
+                                    return fail("not-configured", {message: "尚未完成当前同步后端的连接配置"});
                                 }
                                 if (runner.isSyncing()) {
                                     return fail("already-syncing", {message: "当前作品正在同步中"});
@@ -458,8 +504,8 @@ export const backendPlugin = plugin.definition([
                                 }
                             },
                             resolveConflict: async ({path, choice}, {ok, fail}) => {
-                                if (!isS3Configured(readS3Config(settings))) {
-                                    return fail("not-configured", {message: "尚未完成 S3 / R2 连接配置"});
+                                if (!isProviderConfigured(readProviderConfigs(settings))) {
+                                    return fail("not-configured", {message: "尚未完成当前同步后端的连接配置"});
                                 }
                                 if (runner.isSyncing()) {
                                     return fail("already-syncing", {message: "当前作品正在同步中"});

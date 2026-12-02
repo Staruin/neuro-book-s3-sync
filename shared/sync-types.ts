@@ -2,6 +2,8 @@
  * 同步引擎共享数据类型：纯数据结构，前后端与单元测试共用。
  */
 
+export type SyncProviderKind = "s3" | "webdav" | "github" | "local";
+
 export type SyncMode = "bidirectional" | "push" | "pull";
 
 export type ConflictStrategy = "keep-both" | "newer" | "local-wins" | "remote-wins";
@@ -18,6 +20,38 @@ export interface S3ConnectionConfig {
     readonly secretAccessKey: string;
     readonly forcePathStyle: boolean;
     readonly basePrefix: string;
+}
+
+export type WebDavAuthType = "auto" | "basic";
+
+export interface WebDavConnectionConfig {
+    readonly url: string;
+    readonly username: string;
+    readonly password: string;
+    readonly authType: WebDavAuthType;
+    readonly basePrefix: string;
+}
+
+export interface GitApiConnectionConfig {
+    readonly apiBaseUrl: string;
+    readonly owner: string;
+    readonly repo: string;
+    readonly branch: string;
+    readonly token: string;
+    readonly basePrefix: string;
+}
+
+export interface LocalDirConnectionConfig {
+    readonly rootDir: string;
+    readonly basePrefix: string;
+}
+
+export interface AllProviderConfigs {
+    readonly provider: SyncProviderKind;
+    readonly s3: S3ConnectionConfig;
+    readonly webdav: WebDavConnectionConfig;
+    readonly github: GitApiConnectionConfig;
+    readonly local: LocalDirConnectionConfig;
 }
 
 export interface ProjectSyncConfig {
@@ -143,6 +177,7 @@ export interface ConflictItem {
 }
 
 export interface ProjectSyncState {
+    readonly provider: SyncProviderKind;
     readonly status: SyncStatusKind;
     readonly configured: boolean;
     readonly enabled: boolean;

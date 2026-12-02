@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 (2026-12-02)
+
+### 新增
+- **多后端同步平台架构**：保留原插件 ID（`neko.s3-sync`）与既有 S3/R2 配置，支持在「用户」层设全局默认后端，也可在「本作品」层为单部作品单独切换后端：
+  - **S3 / Cloudflare R2**：原生适配 R2、MinIO、RustFS、阿里云 OSS、腾讯云 COS、Backblaze B2、AWS S3（兼容 0.1.x 既有基线）。
+  - **WebDAV**：兼容坚果云、群晖/飞牛 NAS、Nextcloud、ownCloud、AList/OpenList、InfiniCLOUD；采用 `Depth: 1` 逐层列举、自动递归 `MKCOL` 建目录，并支持 Basic 与 Digest 认证自动切换。
+  - **GitHub / Gitea 仓库**：纯 REST API 双向同步（无需安装 git 命令行），基于 Git Trees API 快速扫描，写入自动串行防分支冲突，天然保留完整 Git 历史版本。
+  - **本地 / 挂载目录**：支持 NAS SMB 共享盘、移动硬盘及 OneDrive / iCloud 本地目录，内置自循环路径重叠保护与原子写入。
+- **界面升级**：设置页按所选后端动态展示对应连接表单与快捷提示，统一「测试当前后端连接」按钮；侧栏卡片与右下角状态栏实时显示当前同步后端标签。
+
 ## 0.1.2 (2026-12-01)
 
 ### 修复与增强
