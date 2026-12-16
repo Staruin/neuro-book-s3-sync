@@ -3,11 +3,11 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.1; defaults to v<package.json version>)"
+        description: "Release tag (e.g. v0.2.1; defaults to v<package.json version>)"
         required: false
         type: string
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release:
-    name: Build & Publish Plugin Release
+    name: Build, Pack & Publish NeuroBook Plugin Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -41,15 +41,12 @@ jobs:
       - name: Run TypeScript and Vue typecheck
         run: bun run typecheck
 
-      - name: Build NeuroBook plugin bundle
-        run: bun run build
-
-      - name: Resolve release metadata and package dist archive
-        id: pkg
+      - name: Verify release tag matches package.json version
+        id: meta
         shell: bash
         run: |
           set -euo pipefail
-          PKG_VERSION=$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
+          PKG_VERSION=$(bun -p 'require("./package.json").version')
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
           elif [[ -n "${{ inputs.tag }}" ]]; then
@@ -59,48 +56,52 @@ jobs:
           fi
 
           if [[ "${TAG#v}" != "${PKG_VERSION}" ]]; then
-            echo "::warning::Tag (${TAG}) does not match package.json version (${PKG_VERSION})"
+            echo "标签 ${TAG} 与 package.json 版本 ${PKG_VERSION} 不一致" >&2
+            exit 1
           fi
-
-          ARCHIVE_NAME="neko-s3-sync-${TAG}-dist.zip"
-          STAGE_DIR="release-stage/neko-s3-sync"
-          rm -rf release-stage "${ARCHIVE_NAME}" SHA256SUMS.txt
-          mkdir -p "${STAGE_DIR}"
-          cp -R dist/. "${STAGE_DIR}/"
-          (cd release-stage && zip -r "../${ARCHIVE_NAME}" neko-s3-sync)
-          sha256sum "${ARCHIVE_NAME}" > SHA256SUMS.txt
-
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "archive=${ARCHIVE_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Create or update GitHub Release
+      - name: Build NeuroBook plugin bundle
+        run: bun run build
+
+      - name: Pack official .nbook.zip and nbook-plugin.json
+        run: |
+          rm -rf release
+          bun run pack
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ steps.pkg.outputs.tag }}"
-          ARCHIVE="${{ steps.pkg.outputs.archive }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
 
           cat <<EOF > release-notes.md
-          ## NeuroBook S3 / R2 作品同步插件 (\`${TAG}\`)
+          ## NeuroBook 多云作品同步插件 (\`${TAG}\`)
 
-          ### 另一台设备快速安装（免构建环境）
-          1. 下载下方附件 \`${ARCHIVE}\` 并解压，得到 \`neko-s3-sync\` 文件夹。
-          2. 打开 NeuroBook 桌面版 → **设置 → 插件 → 安装…**，填入解压后的 \`neko-s3-sync\` 文件夹完整路径。
-          3. 重启 NeuroBook，并在 **设置 → 插件 → S3 / R2 同步** 中填入相同的 Cloudflare R2 / S3 配置即可。
+          适配 **NeuroBook \`0.20+\`**，使用官方 \`nbooke pack\` 打包，支持在 NeuroBook 内直接通过 GitHub 来源一键安装与检查更新。
 
-          ### 命令行安装
-          \`\`\`bash
-          nbook plugin install <解压后的 neko-s3-sync 文件夹路径>
-          \`\`\`
+          ### 一键安装（推荐，NeuroBook 0.20+）
+          - **桌面版**：打开 **设置 → 插件 → 安装…**，直接填入 \`Staruin/neuro-book-s3-sync\` 并确认，重启后生效。
+          - **命令行**：
+            \`\`\`bash
+            nbook plugin install Staruin/neuro-book-s3-sync
+            \`\`\`
+
+          ### 离线包安装
+          下载下方附件 \`neko.s3-sync-${VERSION}.nbook.zip\`，在插件页的安装框填入该压缩包的完整本地路径即可直接安装（无需解压）。
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${ARCHIVE}" SHA256SUMS.txt --clobber
+            gh release upload "${TAG}" release/* --clobber
           else
-            gh release create "${TAG}" "${ARCHIVE}" SHA256SUMS.txt \
+            PRERELEASE=""
+            case "${TAG}" in *-*) PRERELEASE="--prerelease" ;; esac
+            gh release create "${TAG}" release/* \
               --title "neko.s3-sync ${TAG}" \
-              --notes-file release-notes.md
+              --notes-file release-notes.md \
+              ${PRERELEASE}
           fi

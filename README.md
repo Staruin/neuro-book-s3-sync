@@ -1,6 +1,6 @@
 # NeuroBook 多云作品同步插件 (`neko.s3-sync`)
 
-面向 **NeuroBook v2（`0.18.0+`）** 的按作品双向多云同步插件，设计参考 Obsidian **Remotely Save**，一套三方同步引擎原生支持 **4 种最常用存储后端**，并允许每部作品单独切换不同后端：
+面向 **NeuroBook v2（`0.20.0+`）** 的按作品双向多云同步插件，设计参考 Obsidian **Remotely Save**，一套三方同步引擎原生支持 **4 种最常用存储后端**，并允许每部作品单独切换不同后端：
 
 1. **S3 / 兼容对象存储**：Cloudflare R2、MinIO、RustFS、阿里云 OSS、腾讯云 COS、Backblaze B2、AWS S3
 2. **WebDAV**：坚果云、群晖 / 飞牛 / 威联通 NAS、Nextcloud、ownCloud、AList / OpenList、InfiniCLOUD
@@ -28,19 +28,32 @@
 
 ## 安装方式
 
-### 方式一：从 GitHub Releases 直接下载安装（推荐，另一台设备免装 Bun/Node）
+### 方式一：GitHub 一键在线安装与自动更新（推荐，NeuroBook 0.20+）
 
-1. 打开本仓库的 [Releases 页面](https://github.com/Staruin/neuro-book-s3-sync/releases)，下载最新版的 `neko-s3-sync-v*.zip` 并解压，得到 `neko-s3-sync` 文件夹。
-2. 在 NeuroBook 桌面版中打开 **「设置 → 插件 → 安装…」**，填入解压后的 `neko-s3-sync` 文件夹完整路径并确认（或命令行执行 `nbook plugin install <解压目录>`）。
-3. **重启 NeuroBook** 后生效。
+本插件使用 NeuroBook 0.20 官方 `nbooke pack` 规范发布，**无需下载解压、无需装 Bun/Node**：
 
-### 方式二：从源码自行构建安装
+- **桌面版**：打开 **「设置 → 插件 → 安装…」**，直接填入：
+  ```text
+  Staruin/neuro-book-s3-sync
+  ```
+  确认后**重启 NeuroBook** 生效，后续新版本可在插件页自动检查更新。
+- **命令行**：
+  ```bash
+  nbook plugin install Staruin/neuro-book-s3-sync
+  ```
+
+### 方式二：离线包安装
+
+打开本仓库的 [Releases 页面](https://github.com/Staruin/neuro-book-s3-sync/releases)，下载最新的 `neko.s3-sync-*.nbook.zip`，直接在插件页安装框或 `nbook plugin install <路径>` 中指定该 `.nbook.zip` 文件即可（无需解压）。
+
+### 方式三：从源码自行构建安装
 
 ```bash
 bun install
 bun test
 bun run typecheck
 bun run build
+bun run pack
 nbook plugin install dist
 ```
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 (2026-12-17)
+
+### 升级与兼容
+- **适配 NeuroBook 0.20.x**：升级 `@notnotype/nb-plugin-sdk` 至 `^0.20.1`，将插件兼容范围设为 `engines.neurobook: "^0.20.0"`，解决升级到 NeuroBook 0.20 后因兼容起点提升导致插件未登记的问题。
+- **采用官方 `nbooke pack` 发布规范**：补全 `license`（MIT）、`repository`、`keywords` 清单字段，升级 GitHub Actions 自动发布 `neko.s3-sync-<version>.nbook.zip` 与 `nbook-plugin.json`，支持在 NeuroBook 0.20+ 中直接通过 `Staruin/neuro-book-s3-sync` 一键安装与检查更新。
+
 ## 0.2.0 (2026-12-02)
 
 ### 新增

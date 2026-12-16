@@ -14,7 +14,7 @@ import {pluginText} from "@notnotype/nb-plugin-sdk/text";
 
 export const plugin = definePlugin({
     id: "neko.s3-sync",
-    version: "0.2.0",
+    version: "0.2.1",
     locations: ["server", "project", "browser"],
 });
 
