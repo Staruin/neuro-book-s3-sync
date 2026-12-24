@@ -6,9 +6,10 @@
  * - 所有密钥与密码字段均仅允许用户层保存，界面默认脱敏并提供显隐切换与“测试当前后端连接”按钮。
  */
 
+import SyncNotice from "./SyncNotice.vue";
 import {computed, ref, watch} from "vue";
 
-import {Banner, Button, IconButton, Input, Select, Separator, Switch, Textarea} from "@notnotype/nb-plugin-sdk/components";
+import {Button, IconButton, Input, Select, Separator, Switch, Textarea} from "@notnotype/nb-plugin-sdk/components";
 import type {SettingDefinition, SettingsFailure, SettingsService} from "@notnotype/nb-plugin-sdk/settings";
 import {SettingsRow} from "@notnotype/nb-plugin-sdk/settings/browser";
 import type {SettingsPageContext} from "@notnotype/nb-plugin-sdk/settings/browser";
@@ -342,7 +343,7 @@ async function handleTestConnection(): Promise<void> {
 
 <template>
     <div class="s3-settings" data-s3-settings-page>
-        <Banner
+        <SyncNotice
             v-if="saveProblem !== null"
             tone="danger"
             icon-class="i-lucide-x-circle"
@@ -372,7 +373,7 @@ async function handleTestConnection(): Promise<void> {
                 </div>
             </SettingsRow>
 
-            <Banner tone="info" icon-class="i-lucide-cloud" :message="providerHint" />
+            <SyncNotice tone="info" icon-class="i-lucide-cloud" :message="providerHint" />
         </section>
 
         <Separator />
@@ -736,13 +737,13 @@ async function handleTestConnection(): Promise<void> {
                 </Button>
             </div>
 
-            <Banner
+            <SyncNotice
                 v-if="testResult !== null && testResult.ok"
                 tone="success"
                 icon-class="i-lucide-check-circle-2"
                 :message="text('page.testSuccess', {latencyMs: testResult.latencyMs, projectCount: testResult.remoteProjects.length})"
             />
-            <Banner
+            <SyncNotice
                 v-else-if="testResult !== null && !testResult.ok"
                 tone="danger"
                 icon-class="i-lucide-x-circle"

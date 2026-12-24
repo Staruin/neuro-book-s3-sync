@@ -1,6 +1,6 @@
 # NeuroBook 多云作品同步插件 (`neko.s3-sync`)
 
-面向 **NeuroBook v2（`0.20.0+`）** 的按作品双向多云同步插件，设计参考 Obsidian **Remotely Save**，一套三方同步引擎原生支持 **4 种最常用存储后端**，并允许每部作品单独切换不同后端：
+面向 **NeuroBook v2（`0.20.x / 0.21.x`）** 的按作品双向多云同步插件，设计参考 Obsidian **Remotely Save**，一套三方同步引擎原生支持 **4 种最常用存储后端**，并允许每部作品单独切换不同后端：
 
 1. **S3 / 兼容对象存储**：Cloudflare R2、MinIO、RustFS、阿里云 OSS、腾讯云 COS、Backblaze B2、AWS S3
 2. **WebDAV**：坚果云、群晖 / 飞牛 / 威联通 NAS、Nextcloud、ownCloud、AList / OpenList、InfiniCLOUD
@@ -28,9 +28,9 @@
 
 ## 安装方式
 
-### 方式一：GitHub 一键在线安装与自动更新（推荐，NeuroBook 0.20+）
+### 方式一：GitHub 一键在线安装与自动更新（推荐，NeuroBook 0.20.x / 0.21.x）
 
-本插件使用 NeuroBook 0.20 官方 `nbooke pack` 规范发布，**无需下载解压、无需装 Bun/Node**：
+本插件使用 NeuroBook 官方 `nbooke pack` 规范发布，**无需下载解压、无需装 Bun/Node**：
 
 - **桌面版**：打开 **「设置 → 插件 → 安装…」**，直接填入：
   ```text

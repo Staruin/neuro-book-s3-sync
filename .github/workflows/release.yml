@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.1; defaults to v<package.json version>)"
+        description: "Release tag (e.g. v0.2.2; defaults to v<package.json version>)"
         required: false
         type: string
 
@@ -82,9 +82,9 @@ jobs:
           cat <<EOF > release-notes.md
           ## NeuroBook 多云作品同步插件 (\`${TAG}\`)
 
-          适配 **NeuroBook \`0.20+\`**，使用官方 \`nbooke pack\` 打包，支持在 NeuroBook 内直接通过 GitHub 来源一键安装与检查更新。
+          适配 **NeuroBook \`0.20.x / 0.21.x\`**，使用官方 \`nbooke pack\` 打包，支持在 NeuroBook 内直接通过 GitHub 来源一键安装与检查更新。
 
-          ### 一键安装（推荐，NeuroBook 0.20+）
+          ### 一键安装（推荐，NeuroBook 0.20.x / 0.21.x）
           - **桌面版**：打开 **设置 → 插件 → 安装…**，直接填入 \`Staruin/neuro-book-s3-sync\` 并确认，重启后生效。
           - **命令行**：
             \`\`\`bash

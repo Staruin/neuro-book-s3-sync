@@ -1,7 +1,7 @@
 {
     "publisher": "neko",
     "name": "s3-sync",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "private": true,
     "type": "module",
     "license": "MIT",
@@ -16,7 +16,7 @@
         "backup"
     ],
     "engines": {
-        "neurobook": "^0.20.0"
+        "neurobook": "^0.20.0 || ^0.21.0"
     },
     "l10n": {
         "source": "zh-CN"

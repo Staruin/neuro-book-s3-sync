@@ -3,9 +3,10 @@
  * 侧栏同步控制台视图（按窄侧栏 >= 220px 设计，只用 SDK 组件与主题变量）。
  */
 
+import SyncNotice from "./SyncNotice.vue";
 import {computed} from "vue";
 
-import {Badge, Banner, Button, Separator} from "@notnotype/nb-plugin-sdk/components";
+import {Badge, Button, Separator} from "@notnotype/nb-plugin-sdk/components";
 import {usePluginText} from "@notnotype/nb-plugin-sdk/text/browser";
 import type {ViewContext} from "@notnotype/nb-plugin-sdk/workbench";
 
@@ -144,7 +145,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
             </div>
 
             <!-- 未配置提示 -->
-            <Banner
+            <SyncNotice
                 v-if="!current.configured"
                 tone="info"
                 icon-class="i-lucide-cloud"
@@ -153,7 +154,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
             />
 
             <!-- 自动同步已关闭提示 -->
-            <Banner
+            <SyncNotice
                 v-else-if="!current.enabled"
                 tone="info"
                 icon-class="i-lucide-pause-circle"
@@ -162,7 +163,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
 
             <!-- 防误删拦截提示 -->
             <div v-if="current.deleteProtectionPending !== null" class="s3-panel__alert-box">
-                <Banner
+                <SyncNotice
                     tone="warning"
                     icon-class="i-lucide-alert-triangle"
                     :title="text('panel.deleteBlockTitle')"
@@ -187,7 +188,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
 
             <!-- 冲突副本提示与单文件解决 -->
             <div v-if="current.activeConflicts.length > 0" class="s3-panel__section">
-                <Banner
+                <SyncNotice
                     tone="warning"
                     icon-class="i-lucide-alert-triangle"
                     :title="text('panel.conflictsTitle', {count: current.activeConflicts.length})"
@@ -279,13 +280,13 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
             </div>
 
             <!-- 错误与提示消息 -->
-            <Banner
+            <SyncNotice
                 v-if="store.problem.value !== null"
                 tone="danger"
                 icon-class="i-lucide-x-circle"
                 :message="store.problem.value"
             />
-            <Banner
+            <SyncNotice
                 v-else-if="store.notice.value === 'resetDone'"
                 tone="success"
                 icon-class="i-lucide-check-circle-2"
@@ -361,7 +362,7 @@ function actionBadge(kind: SyncAction["kind"]): {readonly label: string; readonl
         </template>
 
         <template v-else-if="store.problem.value !== null">
-            <Banner tone="danger" icon-class="i-lucide-x-circle" :message="store.problem.value" />
+            <SyncNotice tone="danger" icon-class="i-lucide-x-circle" :message="store.problem.value" />
             <Button variant="secondary" size="sm" icon-class="i-lucide-refresh-cw" @click="store.connect()">
                 {{ text("panel.reconnect") }}
             </Button>
